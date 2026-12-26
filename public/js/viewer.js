@@ -81,6 +81,11 @@ export class Viewer {
     if (m) { m.visible = on; this.draw(); }
   }
 
+  color(name, color) {
+    const m = this.meshes.get(name);
+    if (m) { m.color = color; this.draw(); }
+  }
+
   move(name, offset) {
     const m = this.meshes.get(name);
     if (m) { m.offset = offset; this.draw(); }

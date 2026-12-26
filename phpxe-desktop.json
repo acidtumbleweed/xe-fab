@@ -32,7 +32,7 @@
     "install": {
         "prompt": true,
         "categories": ["Graphics", "3DGraphics", "Engineering"],
-        "mimeTypes": ["model/stl"],
+        "mimeTypes": ["model/stl", "model/3mf", "model/obj", "model/step", "application/zip"],
         "types": [{ "mime": "application/x-xefab", "glob": "*.xefab", "comment": "xe-fab design" }],
         "openUrl": "/open?path={path}"
     }

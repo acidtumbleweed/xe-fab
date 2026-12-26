@@ -102,6 +102,14 @@ test('a model keeps its STL; duplicates copy it; delete removes both', function 
     refused(fn() => Projects::Get('../../etc/passwd'), 'No such', NotFound::class);
 });
 
+test('files: each kind is checked by its content', function () {
+    Files::Check('obj', "o Clip\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n");
+    Files::Check('step', "ISO-10303-21;\nHEADER;");
+    Files::Check('zip', "PK\x03\x04rest");
+    refused(fn() => Files::Check('obj', 'hello'), 'not an OBJ');
+    refused(fn() => Files::Check('step', 'solid x'), 'not a STEP');
+});
+
 test('files: only STL, 3MF and xe-fab designs pass the checks', function () {
     Files::Check('stl', stl());
     Files::Check('stl', "solid x\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nendloop\nendfacet\nendsolid x\n");
@@ -113,16 +121,38 @@ test('files: only STL, 3MF and xe-fab designs pass the checks', function () {
     refused(fn() => Files::Check('exe', 'MZ'), 'Unknown');
 });
 
-test('files: only .xefab and .stl are read from a path', function () {
+test('files: only designs and models are read from a path', function () {
     $dir = getenv('XEFAB_DATA');
     file_put_contents("$dir/part.stl", stl());
     $r = Files::Read("$dir/part.stl");
     same('stl', $r['kind']);
     same(stl(), base64_decode($r['data']));
-    refused(fn() => Files::Read('/etc/passwd'), '.xefab and .stl');
+    refused(fn() => Files::Read('/etc/passwd'), 'xe-fab opens designs');
+    file_put_contents("$dir/part.stp", "ISO-10303-21;\nHEADER;\nENDSEC;\n");
+    same('step', Files::Read("$dir/part.stp")['kind']);
+    file_put_contents("$dir/notes.zip", 'just text');
+    refused(fn() => Files::Read("$dir/notes.zip"), 'not a zip');
     refused(fn() => Files::Read("$dir/missing.stl"), 'not there', NotFound::class);
     file_put_contents("$dir/fake.stl", 'not a model');
     refused(fn() => Files::Read("$dir/fake.stl"), 'not an STL');
+});
+
+test('a model keeps its file in its own format, and the settings of its parts', function () {
+    $m = Projects::Create(['name' => 'Build', 'kind' => 'model']);
+    $m = Projects::SaveModel($m['id'], "PK\x03\x04zipped", 'claude-build.zip');
+    same('zip', $m['model']['format']);
+    same(true, is_file(Projects::ModelFile($m['id'], 'zip')));
+    refused(fn() => Projects::SaveModel($m['id'], 'x', 'build.exe'), 'STL, 3MF, OBJ, STEP or zip');
+    $m = Projects::Update($m['id'], ['parts' => [['name' => ' Lid ', 'color' => '#FF8800', 'hidden' => 1], ['color' => 'red', 'evil' => '<x>'], 'junk']]);
+    same(['name' => 'Lid', 'color' => '#ff8800', 'hidden' => true], (array)$m['parts'][0]);
+    same([], (array)$m['parts'][1]);
+    same(3, count($m['parts']));
+    // A new file replaces the old one (another format) and forgets the parts' settings.
+    $m = Projects::SaveModel($m['id'], stl(), 'claude-build.stl');
+    same(false, is_file(Projects::ModelFile($m['id'], 'zip')));
+    same([], $m['parts']);
+    $c = Projects::Duplicate($m['id']);
+    same('stl', $c['model']['format']);
 });
 
 exec('rm -rf ' . escapeshellarg($data));

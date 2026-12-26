@@ -12,13 +12,13 @@ use Phpxe\Desktop\Desktop;
  *   GET    /projects                         the library (without designs)
  *   POST   /projects                         {name, kind: case|model, design?} → the project
  *   GET    /projects/<id>                    one project, with its design
- *   POST   /projects/<id>                    {name?, status?, notes?, order?, design?} → the project
+ *   POST   /projects/<id>                    {name?, status?, notes?, order?, design?, parts?} → the project
  *   DELETE /projects/<id>
  *   POST   /projects/<id>/duplicate          → the copy
- *   GET    /projects/<id>/model              a model project's STL
- *   POST   /projects/<id>/model?name=<file>  an STL body → the project
+ *   GET    /projects/<id>/model              a model project's file, as it came (STL, 3MF, OBJ, STEP or zip)
+ *   POST   /projects/<id>/model?name=<file>  the model file's bytes (its name's extension = its format) → the project
  *   POST   /files/save?kind=stl|3mf|xefab&name=<suggested>   the file's bytes; asks where → {path} | {cancelled}
- *   POST   /files/open                       asks for an .xefab or .stl file → {name, kind, data} | {cancelled}
+ *   POST   /files/open                       asks for a design or a model → {name, kind, data} | {cancelled}
  *   POST   /files/import                     {path}: a file opened from the file manager → {name, kind, data}
  *
  * Errors are {error} with 400 (what was sent) or 404 (no such thing).
@@ -64,13 +64,22 @@ final class App
                 self::Json(fn() => Projects::SaveModel($m[1], self::Raw(), (string)($_GET['name'] ?? 'model.stl')));
                 return;
             }
-            $file = Projects::ModelFile($m[1]);
-            if (!is_file($file))
+            try
+            {
+                $p = Projects::Get($m[1]);
+            }
+            catch (NotFound)
             {
                 http_response_code(404);
                 return;
             }
-            header('Content-Type: model/stl');
+            $file = $p['model'] === null ? '' : Projects::ModelFile($m[1], $p['model']['format'] ?? 'stl');
+            if ($file === '' || !is_file($file))
+            {
+                http_response_code(404);
+                return;
+            }
+            header('Content-Type: application/octet-stream');
             header('X-Content-Type-Options: nosniff');
             header('Content-Length: ' . filesize($file));
             readfile($file);

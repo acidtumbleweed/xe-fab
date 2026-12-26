@@ -3,9 +3,10 @@
 namespace XeFab;
 
 /**
- * The library: one JSON file per project in the data folder's projects/, and an imported model's STL beside it in
- * models/. A project is either a case designed here (kind "case", with a design) or a model brought in from an STL
- * file (kind "model"). Both carry what's needed to order a print: status, service, material, price and notes.
+ * The library: one JSON file per project in the data folder's projects/, and an imported model's file beside it in
+ * models/ (<id>.<format>, as it came). A project is either a case designed here (kind "case", with a design) or a model
+ * brought in from a file (kind "model": STL, 3MF, OBJ, STEP or a zip of them), whose parts the page names, colours
+ * and hides (`parts`). Both carry what's needed to order a print: status, service, material, price and notes.
  *
  * The design itself is the page's business (public/js/design.js checks it): here it is only kept, as JSON, up to
  * MAX_DESIGN bytes.
@@ -56,6 +57,7 @@ final class Projects
             'order' => self::Order([]),
             'design' => $kind === 'case' ? self::Design($in['design'] ?? null) : null,
             'model' => null,
+            'parts' => [],
             'created' => $now,
             'updated' => $now,
         ];
@@ -79,6 +81,8 @@ final class Projects
             $p['notes'] = self::Text((string)$in['notes'], 20000, true);
         if (isset($in['order']) && is_array($in['order']))
             $p['order'] = self::Order($in['order'] + $p['order']);
+        if (isset($in['parts']) && is_array($in['parts']))
+            $p['parts'] = self::Parts($in['parts']);
         if (array_key_exists('design', $in))
         {
             if ($p['kind'] !== 'case')
@@ -96,10 +100,11 @@ final class Projects
         $copy = self::Create(['name' => $p['name'] . ' (copy)', 'kind' => $p['kind'], 'design' => $p['design']]);
         $copy['notes'] = $p['notes'];
         $copy['order'] = self::Order(['service' => $p['order']['service'], 'material' => $p['order']['material'], 'color' => $p['order']['color'], 'quantity' => $p['order']['quantity']]);
-        if ($p['model'] !== null && is_file(self::ModelFile($id)))
+        if ($p['model'] !== null && is_file($from = self::ModelFile($id, $p['model']['format'] ?? 'stl')))
         {
-            copy(self::ModelFile($id), self::ModelFile($copy['id']));
+            copy($from, self::ModelFile($copy['id'], $p['model']['format'] ?? 'stl'));
             $copy['model'] = $p['model'];
+            $copy['parts'] = $p['parts'] ?? [];
         }
         self::Write($copy);
         return $copy;
@@ -109,34 +114,62 @@ final class Projects
     {
         if (!self::IsId($id) || !is_file(self::File($id)))
             return false;
-        @unlink(self::ModelFile($id));
+        foreach (array_unique(Files::MODELS) as $format)
+            @unlink(self::ModelFile($id, $format));
         return unlink(self::File($id));
     }
 
-    /** Keeps an STL for a model project. $name = the file it came from (for the record). */
-    public static function SaveModel(string $id, string $stl, string $name): array
+    /** Keeps the model file for a model project, as it came. $name = the file it came from (its extension = format). */
+    public static function SaveModel(string $id, string $bytes, string $name): array
     {
         $p = self::Get($id);
         if ($p['kind'] !== 'model')
-            throw new \InvalidArgumentException('Only a model project keeps an STL file.');
-        Files::CheckStl($stl);
-        $tmp = self::ModelFile($id) . '.' . bin2hex(random_bytes(4)) . '.tmp';
-        if (file_put_contents($tmp, $stl) === false || !rename($tmp, self::ModelFile($id)))
+            throw new \InvalidArgumentException('Only a model project keeps a model file.');
+        $format = Files::MODELS[strtolower(pathinfo($name, PATHINFO_EXTENSION))] ?? throw new \InvalidArgumentException('A model is an STL, 3MF, OBJ, STEP or zip file.');
+        if (strlen($bytes) > Files::MAX_READ)
+            throw new \InvalidArgumentException('The model is bigger than 60 MB.');
+        Files::Check($format, $bytes);
+        $file = self::ModelFile($id, $format);
+        $tmp = $file . '.' . bin2hex(random_bytes(4)) . '.tmp';
+        if (file_put_contents($tmp, $bytes) === false || !rename($tmp, $file))
         {
             @unlink($tmp);
             throw new \RuntimeException('The model could not be saved.');
         }
-        $p['model'] = ['file' => Storage::Name(basename($name)), 'bytes' => strlen($stl)];
+        foreach (array_unique(Files::MODELS) as $other)
+            if ($other !== $format)
+                @unlink(self::ModelFile($id, $other));
+        $p['model'] = ['file' => Storage::Name(basename($name)), 'bytes' => strlen($bytes), 'format' => $format];
+        $p['parts'] = [];
         $p['updated'] = gmdate('Y-m-d\TH:i:s\Z');
         self::Write($p);
         return $p;
     }
 
-    public static function ModelFile(string $id): string
+    public static function ModelFile(string $id, string $format = 'stl'): string
     {
-        if (!self::IsId($id))
+        if (!self::IsId($id) || !in_array($format, Files::MODELS, true))
             throw new NotFound('No such project.');
-        return Storage::Folder('models') . '/' . $id . '.stl';
+        return Storage::Folder('models') . '/' . $id . '.' . $format;
+    }
+
+    // What the page keeps about each part of a model, by its place in the file: [{name?, color?, hidden?}].
+    private static function Parts(array $in): array
+    {
+        $out = [];
+        foreach (array_slice(array_values($in), 0, 2000) as $part)
+        {
+            $part = is_array($part) ? $part : [];
+            $keep = [];
+            if (isset($part['name']) && is_string($part['name']) && trim($part['name']) !== '')
+                $keep['name'] = Storage::Name($part['name']);
+            if (isset($part['color']) && is_string($part['color']) && preg_match('/^#[0-9a-f]{6}$/i', $part['color']))
+                $keep['color'] = strtolower($part['color']);
+            if (!empty($part['hidden']))
+                $keep['hidden'] = true;
+            $out[] = (object)$keep;
+        }
+        return $out;
     }
 
     // ---- Checking what comes in -----------------------------------------------------------------------------------

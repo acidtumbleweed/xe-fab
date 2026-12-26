@@ -49,24 +49,31 @@ export function readStl(bytes) {
 
 // ---- 3MF ----------------------------------------------------------------------------------------------------------
 
-// parts: [{name, positions}] → the bytes of a .3mf file (a zip with the model in millimetres).
+// parts: [{name, positions, color?: '#rrggbb'}] → the bytes of a .3mf file (a zip with the model in millimetres; colours
+// as base materials, which slicers show).
 export function write3mf(parts) {
   const objects = [];
   const items = [];
+  const colors = [...new Set(parts.map((p) => p.color).filter((c) => /^#[0-9a-f]{6}$/i.test(c || '')))];
+  const materials = colors.length
+    ? `<basematerials id="${parts.length + 1}">${colors.map((c, i) => `<base name="Colour ${i + 1}" displaycolor="${c.toUpperCase()}FF"/>`).join('')}</basematerials>`
+    : '';
   parts.forEach((part, i) => {
     const id = i + 1;
+    const color = colors.indexOf(part.color);
     const { vertices, triangles } = indexMesh(part.positions);
     const vs = [];
     for (let k = 0; k < vertices.length; k += 3) vs.push(`<vertex x="${fmt(vertices[k])}" y="${fmt(vertices[k + 1])}" z="${fmt(vertices[k + 2])}"/>`);
     const ts = [];
     for (let k = 0; k < triangles.length; k += 3) ts.push(`<triangle v1="${triangles[k]}" v2="${triangles[k + 1]}" v3="${triangles[k + 2]}"/>`);
-    objects.push(`<object id="${id}" name="${xml(part.name)}" type="model"><mesh><vertices>${vs.join('')}</vertices><triangles>${ts.join('')}</triangles></mesh></object>`);
+    const pid = color >= 0 ? ` pid="${parts.length + 1}" pindex="${color}"` : '';
+    objects.push(`<object id="${id}" name="${xml(part.name)}" type="model"${pid}><mesh><vertices>${vs.join('')}</vertices><triangles>${ts.join('')}</triangles></mesh></object>`);
     items.push(`<item objectid="${id}"/>`);
   });
   const model = '<?xml version="1.0" encoding="UTF-8"?>\n'
     + '<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
     + '<metadata name="Application">xe-fab</metadata>'
-    + `<resources>${objects.join('')}</resources><build>${items.join('')}</build></model>`;
+    + `<resources>${materials}${objects.join('')}</resources><build>${items.join('')}</build></model>`;
   const types = '<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
     + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
     + '<Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>';

@@ -6,12 +6,15 @@ use Phpxe\Desktop\Desktop;
 
 /**
  * Files on the person's computer. Every path comes from a dialog they answered here (Open…, Export…), or from the file
- * manager through the install's openUrl (a .xefab or .stl file they opened with xe-fab). Only those three kinds are
- * ever read or written, and what is written is checked to be that kind first.
+ * manager through the install's openUrl (a design or model they opened with xe-fab). Only designs (.xefab) and models
+ * (MODELS) are read, only STL, 3MF and designs are written, and every file is checked to be its kind by its content.
  */
 final class Files
 {
     public const MAX_READ = 60_000_000;
+
+    /** The model files xe-fab opens, by extension → the format they are kept as. */
+    public const MODELS = ['stl' => 'stl', '3mf' => '3mf', 'obj' => 'obj', 'step' => 'step', 'stp' => 'step', 'zip' => 'zip'];
 
     private const FILTERS = [
         'stl' => ['name' => 'STL model', 'extensions' => ['stl']],
@@ -40,24 +43,29 @@ final class Files
         return ['path' => $path, 'bytes' => strlen($bytes)];
     }
 
-    /** Asks for an .xefab or .stl file to open. → ['name', 'kind', 'data' (base64)] or ['cancelled' => true]. */
+    /** Asks for a design or a model to open. → ['name', 'kind', 'data' (base64)] or ['cancelled' => true]. */
     public static function Open(): array
     {
         if (!Desktop::IsDesktop())
             throw new \RuntimeException('Opening files this way needs the desktop app.');
         $path = Desktop::OpenFile([
             'title' => 'Open a design or a model',
-            'filters' => [['name' => 'Designs and models', 'extensions' => ['xefab', 'stl']], self::FILTERS['xefab'], self::FILTERS['stl']],
+            'filters' => [
+                ['name' => 'Designs and models', 'extensions' => ['xefab', ...array_keys(self::MODELS)]],
+                self::FILTERS['xefab'],
+                ['name' => 'Models (STL, 3MF, OBJ, STEP, zip)', 'extensions' => array_keys(self::MODELS)],
+            ],
         ]);
         return $path === null ? ['cancelled' => true] : self::Read($path);
     }
 
-    /** Reads a file the person opened with xe-fab from the file manager. Only .xefab and .stl. */
+    /** Reads a file the person opened with xe-fab from the file manager. Only designs and models. */
     public static function Read(string $path): array
     {
-        $kind = strtolower(pathinfo($path, PATHINFO_EXTENSION));
-        if (!in_array($kind, ['xefab', 'stl'], true))
-            throw new \InvalidArgumentException('xe-fab opens .xefab and .stl files.');
+        $ext = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+        $kind = $ext === 'xefab' ? 'xefab' : (self::MODELS[$ext] ?? null);
+        if ($kind === null)
+            throw new \InvalidArgumentException('xe-fab opens designs (.xefab) and STL, 3MF, OBJ, STEP and zip files.');
         if (!is_file($path) || !is_readable($path))
             throw new NotFound('The file ' . basename($path) . ' is not there, or can\'t be read.');
         if (filesize($path) > self::MAX_READ)
@@ -73,6 +81,9 @@ final class Files
         match ($kind) {
             'stl' => self::CheckStl($bytes),
             '3mf' => str_starts_with($bytes, "PK\x03\x04") && str_contains($bytes, '3D/3dmodel.model') ? null : throw new \InvalidArgumentException('That is not a 3MF file.'),
+            'obj' => preg_match('/^\s*v\s+-?[\d.]/m', $bytes) && preg_match('/^\s*f\s+\d/m', $bytes) ? null : throw new \InvalidArgumentException('That is not an OBJ file.'),
+            'step' => preg_match('/^\s*ISO-10303-21\s*;/', $bytes) ? null : throw new \InvalidArgumentException('That is not a STEP file.'),
+            'zip' => str_starts_with($bytes, "PK\x03\x04") ? null : throw new \InvalidArgumentException('That is not a zip file.'),
             'xefab' => is_array($d = json_decode($bytes, true)) && isset($d['xefab']) ? null : throw new \InvalidArgumentException('That is not an xe-fab design.'),
             default => throw new \InvalidArgumentException('Unknown kind of file.'),
         };

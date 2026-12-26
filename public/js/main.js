@@ -7,25 +7,34 @@ import { newDesign, normalize } from './design.js';
 import { designForm } from './design-form.js';
 import { $, $$, el, store, tabs } from './dom.js';
 import { build, lidForPrinting } from './enclosure.js';
-import { meshBounds, meshVolume, readStl, write3mf, writeStl } from './files.js';
+import { meshBounds, meshVolume, write3mf, writeStl } from './files.js';
+import { concat, formatOf, readModel } from './import.js';
+import { partsPanel } from './parts-panel.js';
 import { STATUSES, orderForm } from './order-form.js';
 import { Viewer } from './viewer.js';
 
 const DESKTOP = document.body.dataset.desktop === 'yes';
 const COLORS = { base: [0.33, 0.58, 0.86, 1], lid: [0.93, 0.6, 0.27, 1], board: [0.18, 0.55, 0.33, 1], model: [0.72, 0.74, 0.8, 1] };
 const SAVE_AFTER = 600;
+const MODEL_LABEL = { stl: 'STL model', '3mf': '3MF model', obj: 'OBJ model', step: 'STEP model', zip: 'Zip of models' };
 
 let projects = [];
 let current = null;      // the open project, with its design
 let shapes = null;       // what the view shows: {parts: [{name, positions, printPositions?}], board?, size, notes}
 let layout = store.get('xefab.layout', 'closed');
-let modelBytes = null;   // a model project's STL as it came
+let model = null;        // a model project's file: {file, format, bytes, parts: [{name, color, raw, shown, center}], notes}
+let spread = false;      // a model's parts drawn apart
 
 const viewer = new Viewer($('#view'));
 const form = designForm($('#design-panel'), { onChange: (d) => { rebuild(d); queueSave({ design: normalize(d).design }); } });
 const order = orderForm($('#order-panel'), {
   onChange: (part) => { queueSave(part); if (part.status) drawList(); },
   onCopy: async (text) => { await copy(text); toast('Order summary copied.'); },
+});
+const partsList = partsPanel($('#design-panel'), {
+  onChange: (settings) => { if (current) { current.parts = settings; queueSave({ parts: settings }); drawModel(); } },
+  onHighlight: (i) => highlight(i),
+  onExport: (i, kind) => exportParts([i], kind),
 });
 tabs($('#tabs'), $('#panel'), 'xefab.tab');
 
@@ -46,7 +55,7 @@ function drawList() {
       el('span', { class: 'project-name' }, p.name),
       el('span', { class: 'project-meta' },
         el('span', { class: 'badge ' + p.status }, label[p.status] || p.status),
-        el('span', { class: 'muted' }, p.kind === 'model' ? 'STL model' : 'Case'))))));
+        el('span', { class: 'muted' }, p.kind === 'model' ? MODEL_LABEL[p.model?.format] || 'Model' : 'Case'))))));
   $('#library-empty').hidden = projects.length > 0;
 }
 
@@ -68,14 +77,17 @@ async function openProject(id) {
   $('#notes').value = p.notes || '';
   document.body.classList.add('has-project');
   document.body.classList.toggle('is-model', p.kind === 'model');
+  $('[data-tab=design]').textContent = p.kind === 'model' ? 'Parts' : 'Design';
   order.set(p);
+  viewer.clear();
+  model = null;
   if (p.kind === 'case') {
+    partsList.clear();
     const { design, problems } = normalize(p.design);
     form.set(design);
     rebuild(design, problems);
   } else {
     form.set(null);
-    $('#design-panel').replaceChildren(el('p', { class: 'muted' }, 'An STL model: it can be viewed, measured, exported as 3MF and ordered, but not changed here.'));
     await showModel(p);
   }
   viewer.fit();
@@ -110,30 +122,74 @@ function rebuild(rawDesign, problems = null) {
   showInfo(parts, [...(problems || found), ...made.notes]);
 }
 
+// A model project: its file read into parts (import.js), shown standing on the grid and centred as a whole. The file
+// itself stays as it came; exports use the parts in the file's own coordinates.
 async function showModel(p) {
-  modelBytes = null;
   shapes = null;
-  viewer.clear();
-  if (!p.model) { showInfo([], ['This model has no STL file.']); return; }
+  partsList.clear();
+  if (!p.model) { showInfo([], ['This model has no file.']); return; }
+  showInfo([], ['Reading ' + p.model.file + '…']);
   try {
     const res = await fetch('/projects/' + p.id + '/model');
-    if (!res.ok) throw new Error('The STL file is missing.');
-    modelBytes = new Uint8Array(await res.arrayBuffer());
-    const raw = readStl(modelBytes);
-    // Shown standing on the grid, centred: the file itself is exported as it came.
-    const b = meshBounds(raw);
-    const dx = -(b.min[0] + b.max[0]) / 2, dy = -(b.min[1] + b.max[1]) / 2, dz = -b.min[2];
-    const shown = new Float32Array(raw.length);
-    for (let i = 0; i < raw.length; i += 3) { shown[i] = raw[i] + dx; shown[i + 1] = raw[i + 1] + dy; shown[i + 2] = raw[i + 2] + dz; }
-    shapes = { parts: [{ name: 'model', positions: shown, printPositions: shown }], board: null };
-    showShapes();
-    const parts = [describe(p.model.file, raw)];
-    order.measure(parts);
-    showInfo(parts, []);
+    if (!res.ok) throw new Error('The model file is missing.');
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    const read = await readModel(p.model.file, bytes);
+    if (!current || current.id !== p.id) return; // another project was opened meanwhile
+    const all = meshBounds(concat(read.parts.map((part) => part.positions)));
+    const offset = [-(all.min[0] + all.max[0]) / 2, -(all.min[1] + all.max[1]) / 2, -all.min[2]];
+    const parts = read.parts.map((part) => {
+      const shown = new Float32Array(part.positions.length);
+      for (let i = 0; i < shown.length; i += 3) for (let k = 0; k < 3; k++) shown[i + k] = part.positions[i + k] + offset[k];
+      const b = meshBounds(shown);
+      return { name: part.name, color: part.color || null, raw: part.positions, shown, center: [0, 1, 2].map((k) => (b.min[k] + b.max[k]) / 2), info: describe(part.name, part.positions) };
+    });
+    model = { file: p.model.file, format: read.format, bytes, parts, notes: read.notes, middle: [0, 0, (all.max[2] - all.min[2]) / 2] };
+    partsList.set(parts.map((part) => ({ name: part.name, color: part.color, ...part.info })), p.parts);
+    drawModel();
+    viewer.fit();
   } catch (err) {
     showInfo([], [err.message]);
   }
 }
+
+// The model's parts in the view: colours, shown or hidden, together or apart; and their sizes in the corner.
+function drawModel() {
+  if (!model) return;
+  model.parts.forEach((part, i) => {
+    const away = spread ? part.center.map((c, k) => (c - model.middle[k]) * 0.6) : [0, 0, 0];
+    viewer.set('part:' + i, part.shown, rgba(partsList.colorOf(i)), away);
+    viewer.show('part:' + i, !partsList.hidden(i));
+  });
+  for (const b of $$('[data-spread]')) b.setAttribute('aria-pressed', String((b.dataset.spread === 'apart') === spread));
+  $('#stage-empty').hidden = true;
+  const shown = model.parts.filter((_, i) => !partsList.hidden(i));
+  const visible = model.parts.map((part, i) => ({ ...part.info, name: partsList.nameOf(i) })).filter((_, i) => !partsList.hidden(i));
+  order.measure(visible);
+  const total = {
+    name: shown.length === model.parts.length ? model.file : `${shown.length} of ${model.parts.length} parts`,
+    size: shown.length ? sizeOf(shown.map((p) => p.raw)) : [0, 0, 0],
+    volume: visible.reduce((n, p) => n + p.volume, 0),
+  };
+  showInfo([total], model.notes);
+}
+
+// One part bright, the rest faint (-1 = all as they are).
+function highlight(i) {
+  if (!model) return;
+  model.parts.forEach((_, k) => viewer.color('part:' + k, rgba(partsList.colorOf(k), i < 0 || k === i ? 1 : 0.15)));
+}
+
+function sizeOf(arrays) {
+  const b = meshBounds(concat(arrays));
+  return [0, 1, 2].map((k) => b.max[k] - b.min[k]);
+}
+
+function rgba(hex, alpha = 1) {
+  const n = parseInt(hex.slice(1), 16);
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255, alpha];
+}
+
+for (const b of $$('[data-spread]')) b.addEventListener('click', () => { spread = b.dataset.spread === 'apart'; drawModel(); viewer.fit(); });
 
 function showShapes() {
   if (!shapes) return;
@@ -312,19 +368,25 @@ $('#file-input').addEventListener('change', async (e) => {
   const file = e.target.files[0];
   e.target.value = '';
   if (!file) return;
-  const kind = file.name.toLowerCase().endsWith('.stl') ? 'stl' : 'xefab';
+  const kind = formatOf(file.name) || 'xefab';
   await importFile(file.name, kind, new Uint8Array(await file.arrayBuffer()));
 });
 
-// An .xefab file becomes a case project, an STL file a model project.
+// An .xefab file becomes a case project; a model (STL, 3MF, OBJ, STEP, or a zip of them) a model project.
 async function importFile(name, kind, bytes) {
   try {
     let p;
-    if (kind === 'stl') {
-      const tri = readStl(bytes);
-      if (!tri.length) throw new Error('The STL file has no triangles.');
-      p = await post('/projects', { name: name.replace(/\.stl$/i, ''), kind: 'model' }, 'The model could not be added.');
-      await api('/projects/' + p.id + '/model?name=' + encodeURIComponent(name), { method: 'POST', raw: bytes });
+    if (kind !== 'xefab') {
+      toast(`Reading ${name}…`);
+      const read = await readModel(name, bytes); // a file that can't be read is refused before it's kept
+      if (!read.parts.length) throw new Error('The file has nothing to show.');
+      p = await post('/projects', { name: name.replace(/\.[^.]+$/, ''), kind: 'model' }, 'The model could not be added.');
+      try {
+        await api('/projects/' + p.id + '/model?name=' + encodeURIComponent(name), { method: 'POST', raw: bytes, failure: 'The model could not be kept.' });
+      } catch (err) {
+        await remove('/projects/' + p.id).catch(() => {});
+        throw err;
+      }
     } else {
       let data;
       try { data = JSON.parse(new TextDecoder().decode(bytes)); } catch { throw new Error('That is not an xe-fab design.'); }
@@ -372,8 +434,32 @@ async function saveBytes(kind, name, bytes) {
   return r.cancelled ? null : r.path;
 }
 
+// Some of a model's parts (by index), as one STL or as a 3MF with each part named and coloured.
+async function exportParts(indexes, kind) {
+  if (!model || !indexes.length) { toast('Show at least one part to export.'); return null; }
+  const parts = indexes.map((i) => ({ name: partsList.nameOf(i), positions: model.parts[i].raw, color: partsList.colorOf(i) }));
+  const base = indexes.length === 1 && model.parts.length > 1
+    ? `${fileBase()} - ${parts[0].name}`.replace(/[\\/:*?"<>|\x00-\x1f]+/g, ' ')
+    : fileBase();
+  let path;
+  try {
+    if (kind === 'stl') {
+      // An STL exported whole goes out exactly as it came.
+      const whole = model.format === 'stl' && indexes.length === model.parts.length;
+      path = await saveBytes('stl', base + '.stl', whole ? model.bytes : writeStl(concat(parts.map((p) => p.positions)), base));
+    } else {
+      path = await saveBytes('3mf', base + '.3mf', write3mf(parts));
+    }
+  } catch (err) {
+    toast(err.message, 'error');
+    return null;
+  }
+  if (path && indexes.length === 1) toast('Saved ' + path.split('/').pop() + '.');
+  return path;
+}
+
 async function exportAs(kind) {
-  if (!current || !shapes) { toast('Open a project first.'); return; }
+  if (!current || (!shapes && !model)) { toast('Open a project first.'); return; }
   await flushSave();
   try {
     const base = fileBase();
@@ -382,22 +468,24 @@ async function exportAs(kind) {
       const data = { xefab: 1, name: current.name, design: normalize(form.get()).design, notes: $('#notes').value, order: { material: current.order.material, color: current.order.color, quantity: current.order.quantity } };
       if (current.kind !== 'case') { toast('Only a case has a design to save: export it as STL or 3MF.'); return; }
       saved.push(await saveBytes('xefab', base + '.xefab', new TextEncoder().encode(JSON.stringify(data, null, 2))));
+    } else if (current.kind === 'model') {
+      const shown = model.parts.map((_, i) => i).filter((i) => !partsList.hidden(i));
+      const path = await exportParts(shown, kind);
+      if (path) toast('Saved ' + path.split('/').pop() + (shown.length < model.parts.length ? ` (${shown.length} of ${model.parts.length} parts: the hidden ones are left out).` : '.'));
+      saved.push(path);
     } else if (kind === 'stl') {
-      if (current.kind === 'model') saved.push(await saveBytes('stl', base + '.stl', modelBytes));
-      else for (const part of shapes.parts) {
+      for (const part of shapes.parts) {
         const path = await saveBytes('stl', `${base} - ${part.name}.stl`, writeStl(part.printPositions, `${base} ${part.name}`));
         if (path === null) break;
         saved.push(path);
       }
     } else {
-      const parts = current.kind === 'model'
-        ? [{ name: current.name, positions: readStl(modelBytes) }]
-        : shapes.parts.map((part) => ({ name: `${base} ${part.name}`, positions: part.printPositions }));
+      const parts = shapes.parts.map((part) => ({ name: `${base} ${part.name}`, positions: part.printPositions }));
       saved.push(await saveBytes('3mf', base + '.3mf', write3mf(parts)));
     }
     const done = saved.filter(Boolean);
     if (done.length) {
-      toast('Saved ' + done.map((p) => p.split('/').pop()).join(', ') + '.');
+      if (current.kind !== 'model') toast('Saved ' + done.map((p) => p.split('/').pop()).join(', ') + '.');
       if (current.status === 'draft' && kind !== 'xefab') {
         current.status = 'ready';
         order.set(current);

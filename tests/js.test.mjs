@@ -4,13 +4,54 @@ import { BOARDS } from '../public/js/boards.js';
 import { box, cylinder } from '../public/js/csg.js';
 import { newDesign, normalize, measure } from '../public/js/design.js';
 import { build, lidForPrinting } from '../public/js/enclosure.js';
-import { indexMesh, meshVolume, readStl, write3mf, writeStl, crc32 } from '../public/js/files.js';
+import { indexMesh, meshBounds, meshVolume, readStl, write3mf, writeStl, crc32, zip } from '../public/js/files.js';
+import { readModel, splitBodies } from '../public/js/import.js';
 
 let passed = 0, failed = 0;
+const pending = [];
 function test(name, fn) {
-  try { fn(); passed++; console.log('ok   ' + name); }
-  catch (e) { failed++; console.log('FAIL ' + name + ': ' + e.message); }
+  const run = async () => {
+    try { await fn(); passed++; console.log('ok   ' + name); }
+    catch (e) { failed++; console.log('FAIL ' + name + ': ' + e.message); }
+  };
+  pending.push(run);
 }
+
+// A zip whose entries are deflated (as most zip and 3MF writers do), made with the platform's own compressor.
+async function deflatedZip(entries) {
+  const out = [];
+  for (const e of entries) {
+    const data = typeof e.data === 'string' ? new TextEncoder().encode(e.data) : e.data;
+    const packed = new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer());
+    out.push({ name: e.name, data, packed });
+  }
+  // Build it with zip() (stored), then patch each entry to "deflated" with the packed bytes.
+  const parts = [], central = [];
+  let offset = 0;
+  const enc = new TextEncoder();
+  for (const e of out) {
+    const name = enc.encode(e.name), crc = crc32(e.data);
+    const h = new DataView(new ArrayBuffer(30));
+    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(8, 8, true);
+    h.setUint32(14, crc, true); h.setUint32(18, e.packed.length, true); h.setUint32(22, e.data.length, true); h.setUint16(26, name.length, true);
+    parts.push(new Uint8Array(h.buffer), name, e.packed);
+    const c = new DataView(new ArrayBuffer(46));
+    c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(10, 8, true);
+    c.setUint32(16, crc, true); c.setUint32(20, e.packed.length, true); c.setUint32(24, e.data.length, true); c.setUint16(28, name.length, true); c.setUint32(42, offset, true);
+    central.push(new Uint8Array(c.buffer), name);
+    offset += 30 + name.length + e.packed.length;
+  }
+  const size = central.reduce((n, x) => n + x.length, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, out.length, true); end.setUint16(10, out.length, true); end.setUint32(12, size, true); end.setUint32(16, offset, true);
+  return new Uint8Array(await new Blob([...parts, ...central, new Uint8Array(end.buffer)]).arrayBuffer());
+}
+
+const cubeXml = (s) => {
+  const v = [[0, 0, 0], [s, 0, 0], [s, s, 0], [0, s, 0], [0, 0, s], [s, 0, s], [s, s, s], [0, s, s]];
+  const f = [[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7], [0, 1, 5], [0, 5, 4], [1, 2, 6], [1, 6, 5], [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7]];
+  return `<mesh><vertices>${v.map(([x, y, z]) => `<vertex x="${x}" y="${y}" z="${z}"/>`).join('')}</vertices><triangles>${f.map(([a, b, c]) => `<triangle v1="${a}" v2="${b}" v3="${c}"/>`).join('')}</triangles></mesh>`;
+};
 
 // Every edge of a closed mesh is shared by exactly two triangles, in opposite directions.
 function openEdges(positions) {
@@ -107,5 +148,58 @@ test('3MF: a zip with the model in millimetres', () => {
   assert.equal(crc32(new TextEncoder().encode('123456789')), 0xcbf43926);
 });
 
+test('STL: separate bodies become parts, one body stays one part', async () => {
+  const two = box(0, 0, 0, 10, 10, 10).watertight(), one = box(20, 0, 0, 25, 5, 5).watertight();
+  const both = new Float32Array([...two, ...one]);
+  assert.equal(splitBodies(both).length, 2);
+  const m = await readModel('pair.stl', writeStl(both));
+  assert.deepEqual(m.parts.map((p) => p.name), ['Body 1', 'Body 2']);
+  assert.ok(Math.abs(meshVolume(m.parts[1].positions) - 125) < 1e-3);
+  assert.equal((await readModel('single.stl', writeStl(two))).parts[0].name, 'single');
+});
+
+test('3MF: objects, components across model files, transforms, units and colours', async () => {
+  const main = `<?xml version="1.0"?><model unit="centimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06">
+    <resources><basematerials id="9"><base name="Red" displaycolor="#FF0000FF"/></basematerials>
+    <object id="1" name="Lid &amp; clip" pid="9" pindex="0">${cubeXml(1)}</object>
+    <object id="3" name="Plate"><components><component objectid="1" transform="1 0 0 0 1 0 0 0 1 5 0 0"/><component objectid="2" p:path="/3D/Objects/base.model"/></components></object>
+    </resources><build><item objectid="3" transform="1 0 0 0 1 0 0 0 1 0 0 2"/></build></model>`;
+  const other = `<?xml version="1.0"?><model unit="centimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources><object id="2" name="Base">${cubeXml(2)}</object></resources><build/></model>`;
+  const rels = '<Relationships><Relationship Target="/3D/3dmodel.model" Id="r" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>';
+  const bytes = await deflatedZip([{ name: '_rels/.rels', data: rels }, { name: '3D/3dmodel.model', data: main }, { name: '3D/Objects/base.model', data: other }]);
+  const m = await readModel('plate.3mf', bytes);
+  assert.deepEqual(m.parts.map((p) => [p.name, p.color]), [['Lid & clip', '#ff0000'], ['Base', null]]);
+  const lid = meshBounds(m.parts[0].positions), base = meshBounds(m.parts[1].positions);
+  assert.deepEqual(lid.min, [50, 0, 20]); // 1 cm cube moved 5 cm along x, the item 2 cm up: in millimetres
+  assert.deepEqual(base.max, [20, 20, 40]);
+});
+
+test('3MF: our own export comes back with names and colours', async () => {
+  const m = await readModel('x.3mf', write3mf([{ name: 'A', positions: box(0, 0, 0, 1, 1, 1).watertight(), color: '#ff8800' }, { name: 'B', positions: box(3, 0, 0, 4, 1, 1).watertight() }]));
+  assert.deepEqual(m.parts.map((p) => [p.name, p.color]), [['A', '#ff8800'], ['B', null]]);
+});
+
+test('OBJ: objects and groups are parts; negative indices and bigger faces work', async () => {
+  const text = 'o Bracket\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf 1 2 3 4\ng Clip\nv 5 0 0\nv 6 0 0\nv 5 1 0\nf -3/1/1 -2/2/2 -1/3/3\n';
+  const m = await readModel('bits.obj', new TextEncoder().encode(text));
+  assert.deepEqual(m.parts.map((p) => [p.name, p.positions.length / 9]), [['Bracket', 2], ['Clip', 1]]);
+  await assert.rejects(readModel('bad.obj', new TextEncoder().encode('v 0 0 0\nf 1 2 3\n')), /corner/);
+});
+
+test('zip: every model file inside, named after its file; other files skipped', async () => {
+  const stl = writeStl(new Float32Array([...box(0, 0, 0, 1, 1, 1).watertight(), ...box(5, 0, 0, 6, 1, 1).watertight()]));
+  const threemf = write3mf([{ name: 'Knob', positions: box(0, 0, 0, 2, 2, 2).watertight() }]);
+  const bytes = await deflatedZip([
+    { name: 'case/base.stl', data: stl }, { name: 'knob.3mf', data: threemf }, { name: 'README.md', data: '# hi' }, { name: '__MACOSX/._base.stl', data: 'x' },
+  ]);
+  const m = await readModel('build.zip', bytes);
+  assert.deepEqual(m.parts.map((p) => p.name), ['case/base: Body 1', 'case/base: Body 2', 'knob']);
+  // A stored zip works too.
+  const stored = await readModel('b.zip', zip([{ name: 'one.stl', data: writeStl(box(0, 0, 0, 1, 1, 1).watertight()) }]));
+  assert.deepEqual(stored.parts.map((p) => p.name), ['one']);
+  await assert.rejects(readModel('empty.zip', zip([{ name: 'a.txt', data: new TextEncoder().encode('x') }])), /no STL/);
+});
+
+for (const run of pending) await run();
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

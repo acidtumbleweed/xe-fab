@@ -98,6 +98,7 @@ body:not(.has-project) .panel { display: none; }
 .stage-tools > * { pointer-events: auto; }
 body:not(.has-project) .stage-tools { display: none; }
 body.is-model #layouts, body.is-model .stage-tools .check { display: none; }
+body:not(.is-model) #spread { display: none; }
 .segmented { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; background: rgba(21, 24, 29, 0.85); }
 .segmented button { font: inherit; font-size: 12px; color: var(--muted); background: none; border: 0; padding: 4px 10px; cursor: pointer; }
 .segmented button + button { border-left: 1px solid var(--border); }
@@ -139,6 +140,18 @@ details.group summary { cursor: pointer; color: var(--muted); margin-bottom: 8px
 .rows > .row .field { flex: 1; }
 .estimate { display: flex; gap: 16px; margin-top: 8px; padding: 8px; background: var(--raised); border-radius: var(--radius); }
 .notes { height: 100%; min-height: 300px; resize: none; }
+
+/* ---- Parts of a model */
+.parts-head { margin-bottom: 8px; }
+.parts { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.part { background: var(--raised); border: 1px solid var(--border); border-radius: var(--radius); padding: 6px 8px; display: grid; gap: 4px; cursor: default; }
+.part.on { border-color: #2d5684; background: var(--accent-bg); }
+.part.off { opacity: 0.55; }
+.part .part-name { flex: 1; padding: 3px 6px; }
+.part-info { gap: 6px; }
+.swatch { width: 26px; height: 24px; padding: 0; border: 1px solid var(--border); border-radius: 4px; background: none; cursor: pointer; flex: none; }
+.swatch::-webkit-color-swatch-wrapper { padding: 2px; }
+.swatch::-webkit-color-swatch { border: 0; border-radius: 2px; }
 
 /* ---- Sheet and toast */
 .sheet { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.55); display: grid; place-items: center; z-index: 10; }

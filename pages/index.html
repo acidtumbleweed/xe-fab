@@ -2,7 +2,7 @@
     <header class="toolbar">
         <span class="app-name">xe-fab</span>
         <button type="button" class="button primary" id="new-case" title="A new case for a board (Ctrl+N)">New case</button>
-        <button type="button" class="button" id="open-file" title="Open an .xefab design or an STL model (Ctrl+O)">Open…</button>
+        <button type="button" class="button" id="open-file" title="Open an .xefab design, or a model: STL, 3MF, OBJ, STEP, or a zip of them (Ctrl+O)">Open…</button>
         <span class="spacer"></span>
         <span class="save-state muted" id="save-state" aria-live="polite"></span>
         <button type="button" class="button" id="export-xefab" title="Save the design as an .xefab file to share or keep">Save as file…</button>
@@ -24,7 +24,7 @@
                 </select>
             </div>
             <ul class="projects" id="projects"></ul>
-            <p class="library-empty muted" id="library-empty" hidden>No projects yet. Start with <strong>New case</strong>, or open an STL model.</p>
+            <p class="library-empty muted" id="library-empty" hidden>No projects yet. Start with <strong>New case</strong>, or open a model (STL, 3MF, OBJ, STEP or a zip).</p>
         </aside>
 
         <section class="stage" aria-label="3D view">
@@ -40,6 +40,10 @@
                     <button type="button" data-layout="closed" title="The lid on the base">Closed</button>
                     <button type="button" data-layout="open" title="The lid lifted off">Open</button>
                     <button type="button" data-layout="print" title="As they go on the print bed: the lid upside down beside the base">Print bed</button>
+                </div>
+                <div class="segmented" role="group" aria-label="Parts" id="spread">
+                    <button type="button" data-spread="together" title="The parts where the file puts them">Together</button>
+                    <button type="button" data-spread="apart" title="The parts moved apart from the middle, to see each one">Apart</button>
                 </div>
                 <label class="check"><input type="checkbox" id="show-board" checked> Board</label>
                 <label class="check"><input type="checkbox" id="show-lid" checked> Lid</label>
@@ -82,6 +86,6 @@
             </div>
         </form>
     </div>
-    <input type="file" id="file-input" accept=".xefab,.stl" hidden>
+    <input type="file" id="file-input" accept=".xefab,.stl,.3mf,.obj,.step,.stp,.zip" hidden>
     <div class="toast" id="toast" role="status" hidden></div>
 </layout>
