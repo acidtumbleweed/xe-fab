@@ -1,0 +1,39 @@
+{
+    "id": "com.acidtumbleweed.xefab",
+    "name": "xe-fab",
+    "version": "0.1.0",
+    "description": "Parts to have made: design cases for Arduino, ESP32 and Raspberry Pi projects, open STL models, see them in 3D, export STL or 3MF for a print service, and keep track of orders.",
+    "docroot": "public",
+    "entry": "public/index.php",
+    "start": "/",
+    "php": {
+        "version": ">=8.2",
+        "extensions": ["json"],
+        "ini": { "memory_limit": "256M", "post_max_size": "64M" }
+    },
+    "window": {
+        "width": 1360,
+        "height": 860,
+        "minWidth": 980,
+        "minHeight": 560,
+        "icon": "icon.png",
+        "background": "#0f1114"
+    },
+    "build": {
+        "mode": "bundled",
+        "protect": "pack",
+        "before": ["vendor/bin/phpxe build pages build --config=phpxe.json --format=php"],
+        "exclude": ["*.md", "tests/", "pages/", "composer.lock", "storage/", "dist/", "docs/"]
+    },
+    "dev": {
+        "watch": ["pages", "components", "src", "public"],
+        "run": ["vendor/bin/phpxe build pages build --config=phpxe.json --format=php"]
+    },
+    "install": {
+        "prompt": true,
+        "categories": ["Graphics", "3DGraphics", "Engineering"],
+        "mimeTypes": ["model/stl"],
+        "types": [{ "mime": "application/x-xefab", "glob": "*.xefab", "comment": "xe-fab design" }],
+        "openUrl": "/open?path={path}"
+    }
+}

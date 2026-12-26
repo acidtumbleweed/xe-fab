@@ -1,0 +1,144 @@
+<?php
+
+namespace XeFab;
+
+use Acidtumbleweed\Phpxe\Assembly\AssemblyLoader;
+use Acidtumbleweed\Phpxe\Assembly\Pipeline\Import\PhpImporter;
+use Phpxe\Desktop\Desktop;
+
+/**
+ * xe-fab's requests: the page (/ and /open?path=…, where the file manager sends files) and a small JSON API.
+ *
+ *   GET    /projects                         the library (without designs)
+ *   POST   /projects                         {name, kind: case|model, design?} → the project
+ *   GET    /projects/<id>                    one project, with its design
+ *   POST   /projects/<id>                    {name?, status?, notes?, order?, design?} → the project
+ *   DELETE /projects/<id>
+ *   POST   /projects/<id>/duplicate          → the copy
+ *   GET    /projects/<id>/model              a model project's STL
+ *   POST   /projects/<id>/model?name=<file>  an STL body → the project
+ *   POST   /files/save?kind=stl|3mf|xefab&name=<suggested>   the file's bytes; asks where → {path} | {cancelled}
+ *   POST   /files/open                       asks for an .xefab or .stl file → {name, kind, data} | {cancelled}
+ *   POST   /files/import                     {path}: a file opened from the file manager → {name, kind, data}
+ *
+ * Errors are {error} with 400 (what was sent) or 404 (no such thing).
+ */
+final class App
+{
+    public function __construct(private string $build)
+    {
+    }
+
+    public function Handle(string $method, string $path): void
+    {
+        $id = '([0-9a-f]{16})';
+
+        if ($path === '/projects')
+        {
+            match ($method) {
+                'GET' => self::Json(fn() => Projects::All()),
+                'POST' => self::Json(fn() => Projects::Create(self::Body())),
+                default => self::Json(fn() => self::NotFound('No such request.')),
+            };
+            return;
+        }
+        if (preg_match("#^/projects/$id$#", $path, $m))
+        {
+            match ($method) {
+                'GET' => self::Json(fn() => Projects::Get($m[1])),
+                'POST' => self::Json(fn() => Projects::Update($m[1], self::Body())),
+                'DELETE' => self::Json(fn() => Projects::Delete($m[1]) ? ['ok' => true] : self::NotFound('No such project.')),
+                default => self::Json(fn() => self::NotFound('No such request.')),
+            };
+            return;
+        }
+        if ($method === 'POST' && preg_match("#^/projects/$id/duplicate$#", $path, $m))
+        {
+            self::Json(fn() => Projects::Duplicate($m[1]));
+            return;
+        }
+        if (preg_match("#^/projects/$id/model$#", $path, $m))
+        {
+            if ($method === 'POST')
+            {
+                self::Json(fn() => Projects::SaveModel($m[1], self::Raw(), (string)($_GET['name'] ?? 'model.stl')));
+                return;
+            }
+            $file = Projects::ModelFile($m[1]);
+            if (!is_file($file))
+            {
+                http_response_code(404);
+                return;
+            }
+            header('Content-Type: model/stl');
+            header('X-Content-Type-Options: nosniff');
+            header('Content-Length: ' . filesize($file));
+            readfile($file);
+            return;
+        }
+        if ($method === 'POST' && $path === '/files/save')
+        {
+            self::Json(fn() => Files::Save((string)($_GET['kind'] ?? ''), (string)($_GET['name'] ?? ''), self::Raw()));
+            return;
+        }
+        if ($method === 'POST' && $path === '/files/open')
+        {
+            self::Json(fn() => Files::Open());
+            return;
+        }
+        if ($method === 'POST' && $path === '/files/import')
+        {
+            self::Json(fn() => Files::Read((string)(self::Body()['path'] ?? '')));
+            return;
+        }
+
+        if ($method !== 'GET' || ($path !== '/' && $path !== '/index.php' && $path !== '/open'))
+        {
+            http_response_code(404);
+            echo 'Not found.';
+            return;
+        }
+        // /open?path=…: the page brings the file into the library through /files/import (GET itself reads nothing).
+        $opening = $path === '/open' ? (string)($_GET['path'] ?? '') : '';
+        (new AssemblyLoader($this->build, new PhpImporter()))->Context('index')
+            ->Set('desktop', Desktop::IsDesktop() ? 'yes' : 'no')
+            ->Set('opening', $opening)
+            ->Execute();
+    }
+
+    private static function Body(): array
+    {
+        $body = json_decode(self::Raw(), true);
+        return is_array($body) ? $body : [];
+    }
+
+    private static function Raw(): string
+    {
+        return (string)file_get_contents('php://input', false, null, 0, Files::MAX_READ + 1);
+    }
+
+    private static function NotFound(string $message): never
+    {
+        throw new NotFound($message);
+    }
+
+    /** Runs $answer and prints it as JSON; a thrown error becomes {error} with 400 (or 404 for NotFound). */
+    private static function Json(callable $answer): void
+    {
+        header('Content-Type: application/json');
+        try
+        {
+            echo json_encode($answer(), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        }
+        catch (NotFound $e)
+        {
+            http_response_code(404);
+            echo json_encode(['error' => $e->getMessage()]);
+        }
+        catch (\Throwable $e)
+        {
+            http_response_code(400);
+            echo json_encode(['error' => $e->getMessage()]);
+        }
+    }
+}

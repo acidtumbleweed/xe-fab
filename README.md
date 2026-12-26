@@ -1,0 +1,60 @@
+# xe-fab
+
+Parts to have made, from design to delivery. Design a case for an Arduino, ESP32 or Raspberry Pi project (pick a board,
+adjust the case), or open an STL model made elsewhere; see it in 3D, export STL or 3MF for a print service, and keep
+track of what you ordered from whom. Cases are the first thing it designs; the library, viewer, exports and orders work
+for any part.
+
+It's a [phpxe-desktop](https://github.com/acidtumbleweed/phpxe-desktop) app: PHP 8.2 and plain ES modules, no packages,
+no build step for the scripts. The geometry (solid booleans, STL, 3MF) is all in `public/js`.
+
+![A Raspberry Pi 4 case, closed, with the board inside](docs/screenshots/design.png)
+![The same case laid out for the print bed, with its order](docs/screenshots/print-bed.png)
+
+```bash
+composer install
+phpxe-desktop run          # in its window
+phpxe-desktop build        # dist/xe-fab: the whole app in one file
+```
+
+In a browser: `composer build && php -S 127.0.0.1:8191 -t public public/index.php` (projects go to `storage/`, or
+`$XEFAB_DATA`; files are downloaded and opened with the browser's own pickers instead of the desktop's dialogs).
+
+## Using it
+
+- **New case** (Ctrl+N): choose a board. The case is built around it: walls, floor, standoffs under its mounting holes
+  (pads and corner posts when it has none), openings for its ports, and a lid.
+- **Design** tab: the board's size, ports (switch each opening on or off, move or resize it) and mounting holes; the
+  case's walls, gaps, standoffs and headroom; the lid (push-fit lip, or four M3 screws into corner posts); vents (lid
+  or sides); mounting ears; extra openings for LEDs, buttons, display windows and cables. Every change rebuilds the case
+  at once and is saved a moment later. **Design as JSON** shows the design itself, to copy, edit and apply.
+- **The view**: drag to turn, right-drag or Shift+drag to pan, wheel to zoom, double-click to fit. **Closed**, **Open**
+  (lid lifted) and **Print bed** (lid upside down beside the base, as they're exported). The board can be hidden.
+- **Export 3MF** (Ctrl+E): one file with the base and lid as separate parts, in millimetres: what most print services
+  prefer. **Export STL**: one file per part. **Save as file**: an `.xefab` file with the design (opened again with
+  **Open…**, Ctrl+O, or by double-clicking it once xe-fab is installed). Exporting a draft marks it ready to order.
+- **Order** tab: status (draft, ready, ordered, received, archived), service, material, colour, quantity, price, date,
+  tracking and the order page; the parts' volume and solid weight in that material; **Copy an order summary** for a
+  quote request. **Notes** keeps anything else.
+- **Open…** an STL file: it becomes a model project (viewed, measured, exported as 3MF, ordered; not edited).
+
+Exported parts are closed, single-body meshes with consistent winding (checked for every board and option by the tests,
+and with trimesh while building it). The boards' sizes come from the makers' drawings: **measure your own board before
+you order**, and print one first if the fit matters.
+
+## Boards
+
+Arduino Uno R3, Arduino Nano, ESP32 DevKitC V4, ESP32-S3 DevKitC-1, NodeMCU ESP8266 (v2), Raspberry Pi Pico, Pi Zero 2 W,
+Pi 4 Model B, Pi 5, and a custom board to describe yourself. A new one is an entry in `public/js/boards.js`.
+
+## Coming
+
+Help from [xe-agent](https://github.com/acidtumbleweed/xe-agent): describe what you're building and have the design
+written or changed, and a review of a design before it's ordered. The design is plain JSON with one checker
+(`normalize()` in `public/js/design.js`) for exactly that.
+
+## Tests
+
+```bash
+composer test            # php tests/run.php + node tests/js.test.mjs
+```

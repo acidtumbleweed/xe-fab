@@ -1,0 +1,87 @@
+<layout title="xe-fab" desktop="{desktop}" opening="{opening}">
+    <header class="toolbar">
+        <span class="app-name">xe-fab</span>
+        <button type="button" class="button primary" id="new-case" title="A new case for a board (Ctrl+N)">New case</button>
+        <button type="button" class="button" id="open-file" title="Open an .xefab design or an STL model (Ctrl+O)">Open…</button>
+        <span class="spacer"></span>
+        <span class="save-state muted" id="save-state" aria-live="polite"></span>
+        <button type="button" class="button" id="export-xefab" title="Save the design as an .xefab file to share or keep">Save as file…</button>
+        <button type="button" class="button" id="export-stl" title="STL files for printing: the base and the lid, laid out for the print bed">Export STL…</button>
+        <button type="button" class="button primary" id="export-3mf" title="One 3MF file with the base and the lid as separate parts: what most print services prefer">Export 3MF…</button>
+    </header>
+
+    <main class="workspace">
+        <aside class="library" aria-label="Projects">
+            <div class="library-head">
+                <input type="search" class="input" id="search" placeholder="Search projects" aria-label="Search projects">
+                <select class="select" id="filter" aria-label="Show projects by status">
+                    <option value="">All but archived</option>
+                    <option value="draft">Drafts</option>
+                    <option value="ready">Ready to order</option>
+                    <option value="ordered">Ordered</option>
+                    <option value="received">Received</option>
+                    <option value="archived">Archived</option>
+                </select>
+            </div>
+            <ul class="projects" id="projects"></ul>
+            <p class="library-empty muted" id="library-empty" hidden>No projects yet. Start with <strong>New case</strong>, or open an STL model.</p>
+        </aside>
+
+        <section class="stage" aria-label="3D view">
+            <canvas id="view"></canvas>
+            <div class="stage-tools">
+                <div class="segmented" role="group" aria-label="Camera">
+                    <button type="button" data-look="iso">3D</button>
+                    <button type="button" data-look="top">Top</button>
+                    <button type="button" data-look="front">Front</button>
+                    <button type="button" data-look="right">Side</button>
+                </div>
+                <div class="segmented" role="group" aria-label="Arrangement" id="layouts">
+                    <button type="button" data-layout="closed" title="The lid on the base">Closed</button>
+                    <button type="button" data-layout="open" title="The lid lifted off">Open</button>
+                    <button type="button" data-layout="print" title="As they go on the print bed: the lid upside down beside the base">Print bed</button>
+                </div>
+                <label class="check"><input type="checkbox" id="show-board" checked> Board</label>
+                <label class="check"><input type="checkbox" id="show-lid" checked> Lid</label>
+            </div>
+            <div class="stage-info" id="stage-info"></div>
+            <div class="stage-empty" id="stage-empty">
+                <h2>Parts to have made, ready to print</h2>
+                <p>Design a case for a board, or open an STL model, then export STL or 3MF files to send to a print service. Your projects and their orders are kept on the left.</p>
+                <button type="button" class="button primary" id="new-case-2">New case</button>
+            </div>
+        </section>
+
+        <aside class="panel" id="panel">
+            <nav class="tabs" role="tablist" id="tabs">
+                <button type="button" role="tab" data-tab="design">Design</button>
+                <button type="button" role="tab" data-tab="order">Order</button>
+                <button type="button" role="tab" data-tab="notes">Notes</button>
+            </nav>
+            <div class="panel-head">
+                <input class="input title-input" id="project-name" aria-label="Project name" maxlength="120">
+                <button type="button" class="button small" id="duplicate" title="A copy of this project">Duplicate</button>
+                <button type="button" class="button small danger" id="delete" title="Delete this project">Delete</button>
+            </div>
+            <section class="panel-body" data-panel="design" id="design-panel"></section>
+            <section class="panel-body" data-panel="order" id="order-panel"></section>
+            <section class="panel-body" data-panel="notes">
+                <textarea class="input notes" id="notes" placeholder="Anything to remember: wiring, what to change next time, what the print service said…" aria-label="Notes"></textarea>
+            </section>
+        </aside>
+    </main>
+
+    <div class="sheet" id="new-sheet" hidden>
+        <form class="sheet-box" id="new-form">
+            <h2>New case</h2>
+            <label class="field">Name <input class="input" name="name" maxlength="120" placeholder="Weather station"></label>
+            <fieldset class="boards" id="board-choices"><legend>Board</legend></fieldset>
+            <div class="row end">
+                <button type="button" class="button" id="new-cancel">Cancel</button>
+                <button type="submit" class="button primary">Create</button>
+            </div>
+        </form>
+    </div>
+    <input type="file" id="file-input" accept=".xefab,.stl" hidden>
+    <div class="toast" id="toast" role="status" hidden></div>
+</layout>

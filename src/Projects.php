@@ -1,0 +1,208 @@
+<?php
+
+namespace XeFab;
+
+/**
+ * The library: one JSON file per project in the data folder's projects/, and an imported model's STL beside it in
+ * models/. A project is either a case designed here (kind "case", with a design) or a model brought in from an STL
+ * file (kind "model"). Both carry what's needed to order a print: status, service, material, price and notes.
+ *
+ * The design itself is the page's business (public/js/design.js checks it): here it is only kept, as JSON, up to
+ * MAX_DESIGN bytes.
+ */
+final class Projects
+{
+    public const STATUSES = ['draft', 'ready', 'ordered', 'received', 'archived'];
+    public const KINDS = ['case', 'model'];
+    public const MAX_DESIGN = 200_000;
+    public const MAX_MODEL = 60_000_000;
+    private const ORDER_TEXT = ['service' => 80, 'material' => 60, 'color' => 40, 'currency' => 8, 'orderedAt' => 10, 'tracking' => 120, 'link' => 300];
+
+    /** Every project, newest change first, without its design (the list only needs the summary). */
+    public static function All(): array
+    {
+        $list = [];
+        foreach (glob(Storage::Folder('projects') . '/*.json') ?: [] as $file)
+        {
+            $p = self::ReadFile($file);
+            if ($p === null)
+                continue;
+            unset($p['design']);
+            $list[] = $p;
+        }
+        usort($list, fn(array $a, array $b) => strcmp($b['updated'], $a['updated']));
+        return $list;
+    }
+
+    public static function Get(string $id): array
+    {
+        $p = self::IsId($id) ? self::ReadFile(self::File($id)) : null;
+        if ($p === null)
+            throw new NotFound('No such project.');
+        return $p;
+    }
+
+    /** A new project from {name, kind, design?}. */
+    public static function Create(array $in): array
+    {
+        $kind = in_array($in['kind'] ?? 'case', self::KINDS, true) ? (string)($in['kind'] ?? 'case') : throw new \InvalidArgumentException('A project is a case or a model.');
+        $now = gmdate('Y-m-d\TH:i:s\Z');
+        $p = [
+            'id' => Storage::Id(),
+            'name' => Storage::Name((string)($in['name'] ?? '')),
+            'kind' => $kind,
+            'status' => 'draft',
+            'notes' => '',
+            'order' => self::Order([]),
+            'design' => $kind === 'case' ? self::Design($in['design'] ?? null) : null,
+            'model' => null,
+            'created' => $now,
+            'updated' => $now,
+        ];
+        self::Write($p);
+        return $p;
+    }
+
+    /** Changes the fields given: name, status, notes, order (merged), design. */
+    public static function Update(string $id, array $in): array
+    {
+        $p = self::Get($id);
+        if (array_key_exists('name', $in))
+            $p['name'] = Storage::Name((string)$in['name']);
+        if (array_key_exists('status', $in))
+        {
+            if (!in_array($in['status'], self::STATUSES, true))
+                throw new \InvalidArgumentException('The status must be one of ' . implode(', ', self::STATUSES) . '.');
+            $p['status'] = $in['status'];
+        }
+        if (array_key_exists('notes', $in))
+            $p['notes'] = self::Text((string)$in['notes'], 20000, true);
+        if (isset($in['order']) && is_array($in['order']))
+            $p['order'] = self::Order($in['order'] + $p['order']);
+        if (array_key_exists('design', $in))
+        {
+            if ($p['kind'] !== 'case')
+                throw new \InvalidArgumentException('Only a case has a design.');
+            $p['design'] = self::Design($in['design']);
+        }
+        $p['updated'] = gmdate('Y-m-d\TH:i:s\Z');
+        self::Write($p);
+        return $p;
+    }
+
+    public static function Duplicate(string $id): array
+    {
+        $p = self::Get($id);
+        $copy = self::Create(['name' => $p['name'] . ' (copy)', 'kind' => $p['kind'], 'design' => $p['design']]);
+        $copy['notes'] = $p['notes'];
+        $copy['order'] = self::Order(['service' => $p['order']['service'], 'material' => $p['order']['material'], 'color' => $p['order']['color'], 'quantity' => $p['order']['quantity']]);
+        if ($p['model'] !== null && is_file(self::ModelFile($id)))
+        {
+            copy(self::ModelFile($id), self::ModelFile($copy['id']));
+            $copy['model'] = $p['model'];
+        }
+        self::Write($copy);
+        return $copy;
+    }
+
+    public static function Delete(string $id): bool
+    {
+        if (!self::IsId($id) || !is_file(self::File($id)))
+            return false;
+        @unlink(self::ModelFile($id));
+        return unlink(self::File($id));
+    }
+
+    /** Keeps an STL for a model project. $name = the file it came from (for the record). */
+    public static function SaveModel(string $id, string $stl, string $name): array
+    {
+        $p = self::Get($id);
+        if ($p['kind'] !== 'model')
+            throw new \InvalidArgumentException('Only a model project keeps an STL file.');
+        Files::CheckStl($stl);
+        $tmp = self::ModelFile($id) . '.' . bin2hex(random_bytes(4)) . '.tmp';
+        if (file_put_contents($tmp, $stl) === false || !rename($tmp, self::ModelFile($id)))
+        {
+            @unlink($tmp);
+            throw new \RuntimeException('The model could not be saved.');
+        }
+        $p['model'] = ['file' => Storage::Name(basename($name)), 'bytes' => strlen($stl)];
+        $p['updated'] = gmdate('Y-m-d\TH:i:s\Z');
+        self::Write($p);
+        return $p;
+    }
+
+    public static function ModelFile(string $id): string
+    {
+        if (!self::IsId($id))
+            throw new NotFound('No such project.');
+        return Storage::Folder('models') . '/' . $id . '.stl';
+    }
+
+    // ---- Checking what comes in -----------------------------------------------------------------------------------
+
+    private static function Design(mixed $design): array
+    {
+        if (!is_array($design))
+            throw new \InvalidArgumentException('A case needs a design.');
+        $json = json_encode($design, JSON_UNESCAPED_SLASHES);
+        if ($json === false || strlen($json) > self::MAX_DESIGN)
+            throw new \InvalidArgumentException('The design is too big.');
+        return $design;
+    }
+
+    private static function Order(array $in): array
+    {
+        $order = [];
+        foreach (self::ORDER_TEXT as $k => $max)
+            $order[$k] = self::Text((string)($in[$k] ?? ''), $max);
+        if ($order['orderedAt'] !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $order['orderedAt']))
+            throw new \InvalidArgumentException('The order date must look like 2026-12-31.');
+        if ($order['link'] !== '' && !preg_match('#^https?://#i', $order['link']))
+            throw new \InvalidArgumentException('The order link must start with http:// or https://.');
+        $q = (int)($in['quantity'] ?? 1);
+        $order['quantity'] = max(1, min(1000, $q));
+        $price = $in['price'] ?? null;
+        $order['price'] = $price === null || $price === '' ? null : round(max(0, min(1e6, (float)$price)), 2);
+        return $order;
+    }
+
+    // Text as kept: control characters out (newlines too, unless $lines), cut to $max bytes of whole UTF-8 characters.
+    private static function Text(string $s, int $max, bool $lines = false): string
+    {
+        $s = preg_replace($lines ? '/[\x00-\x08\x0B-\x1F\x7F]+/' : '/[\x00-\x1F\x7F]+/', ' ', $s) ?? '';
+        $s = substr(trim($s), 0, $max);
+        while ($s !== '' && !preg_match('//u', $s))
+            $s = substr($s, 0, -1);
+        return $s;
+    }
+
+    // ---- Files ----------------------------------------------------------------------------------------------------
+
+    private static function IsId(string $id): bool
+    {
+        return (bool)preg_match('/^[0-9a-f]{16}$/', $id);
+    }
+
+    private static function File(string $id): string
+    {
+        return Storage::Folder('projects') . '/' . $id . '.json';
+    }
+
+    private static function ReadFile(string $file): ?array
+    {
+        $p = is_file($file) ? json_decode((string)file_get_contents($file), true) : null;
+        return is_array($p) && isset($p['id'], $p['name'], $p['kind']) ? $p : null;
+    }
+
+    private static function Write(array $p): void
+    {
+        $file = self::File($p['id']);
+        $tmp = $file . '.' . bin2hex(random_bytes(4)) . '.tmp';
+        if (file_put_contents($tmp, json_encode($p, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)) === false || !rename($tmp, $file))
+        {
+            @unlink($tmp);
+            throw new \RuntimeException('The project could not be saved.');
+        }
+    }
+}

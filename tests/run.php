@@ -1,0 +1,130 @@
+<?php
+
+// xe-fab's server side: php tests/run.php (the browser code: node tests/js.test.mjs). Data goes to a temp folder.
+
+require __DIR__ . '/../vendor/autoload.php';
+
+use XeFab\Files;
+use XeFab\NotFound;
+use XeFab\Projects;
+
+$data = sys_get_temp_dir() . '/xe-fab-test-' . bin2hex(random_bytes(4));
+putenv('XEFAB_DATA=' . $data);
+$passed = 0;
+$failed = 0;
+
+function test(string $name, callable $fn): void
+{
+    global $passed, $failed;
+    try
+    {
+        $fn();
+        $passed++;
+        echo "ok   $name\n";
+    }
+    catch (\Throwable $e)
+    {
+        $failed++;
+        echo "FAIL $name: " . $e->getMessage() . ' (' . basename($e->getFile()) . ':' . $e->getLine() . ")\n";
+    }
+}
+
+function same(mixed $want, mixed $got, string $what = ''): void
+{
+    if ($want !== $got)
+        throw new \RuntimeException(($what ? "$what: " : '') . 'wanted ' . var_export($want, true) . ', got ' . var_export($got, true));
+}
+
+function refused(callable $fn, string $words, string $class = \InvalidArgumentException::class): void
+{
+    try
+    {
+        $fn();
+    }
+    catch (\Throwable $e)
+    {
+        if (!$e instanceof $class || !str_contains($e->getMessage(), $words))
+            throw new \RuntimeException('refused with ' . get_class($e) . ' "' . $e->getMessage() . '", not "' . $words . '"');
+        return;
+    }
+    throw new \RuntimeException('not refused: ' . $words);
+}
+
+// A binary STL of one triangle.
+function stl(): string
+{
+    return str_pad('test', 80, "\0") . pack('V', 1) . pack('f*', 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0) . "\0\0";
+}
+
+test('a case project is made, listed without its design, and read back with it', function () {
+    $p = Projects::Create(['name' => "  Weather\x07 station ", 'kind' => 'case', 'design' => ['format' => 1, 'board' => ['key' => 'pi-5']]]);
+    same('Weather  station', $p['name']);
+    same('draft', $p['status']);
+    $list = Projects::All();
+    same(1, count($list));
+    same(false, isset($list[0]['design']));
+    same('pi-5', Projects::Get($p['id'])['design']['board']['key']);
+});
+
+test('updates change only what is given; the order is merged and checked', function () {
+    $p = Projects::Create(['name' => 'Box', 'design' => ['x' => 1]]);
+    $p = Projects::Update($p['id'], ['status' => 'ordered', 'order' => ['service' => 'JLC3DP', 'price' => '12.345', 'quantity' => 0]]);
+    $p = Projects::Update($p['id'], ['order' => ['material' => 'PETG'], 'notes' => "line 1\nline 2"]);
+    same('ordered', $p['status']);
+    same('JLC3DP', $p['order']['service']);
+    same('PETG', $p['order']['material']);
+    same(12.35, $p['order']['price']);
+    same(1, $p['order']['quantity']);
+    same("line 1\nline 2", $p['notes']);
+    refused(fn() => Projects::Update($p['id'], ['status' => 'lost']), 'status');
+    refused(fn() => Projects::Update($p['id'], ['order' => ['orderedAt' => 'yesterday']]), 'date');
+    refused(fn() => Projects::Update($p['id'], ['order' => ['link' => 'javascript:alert(1)']]), 'http');
+});
+
+test('a case needs a design; a model has none', function () {
+    refused(fn() => Projects::Create(['name' => 'x', 'kind' => 'case']), 'design');
+    refused(fn() => Projects::Create(['name' => 'x', 'kind' => 'drawing']), 'case or a model');
+    $m = Projects::Create(['name' => 'Bracket', 'kind' => 'model']);
+    refused(fn() => Projects::Update($m['id'], ['design' => []]), 'Only a case');
+});
+
+test('a model keeps its STL; duplicates copy it; delete removes both', function () {
+    $m = Projects::Create(['name' => 'Bracket', 'kind' => 'model']);
+    $m = Projects::SaveModel($m['id'], stl(), '/home/someone/bracket.stl');
+    same('bracket.stl', $m['model']['file']);
+    refused(fn() => Projects::SaveModel($m['id'], 'nonsense', 'x.stl'), 'not an STL');
+    $c = Projects::Duplicate($m['id']);
+    same('Bracket (copy)', $c['name']);
+    same(stl(), file_get_contents(Projects::ModelFile($c['id'])));
+    same(true, Projects::Delete($m['id']));
+    same(false, is_file(Projects::ModelFile($m['id'])));
+    refused(fn() => Projects::Get($m['id']), 'No such', NotFound::class);
+    refused(fn() => Projects::Get('../../etc/passwd'), 'No such', NotFound::class);
+});
+
+test('files: only STL, 3MF and xe-fab designs pass the checks', function () {
+    Files::Check('stl', stl());
+    Files::Check('stl', "solid x\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nendloop\nendfacet\nendsolid x\n");
+    Files::Check('xefab', json_encode(['xefab' => 1, 'design' => []]));
+    Files::Check('3mf', "PK\x03\x04....3D/3dmodel.model....");
+    refused(fn() => Files::Check('stl', '<html>'), 'not an STL');
+    refused(fn() => Files::Check('xefab', '{"design": {}}'), 'not an xe-fab');
+    refused(fn() => Files::Check('3mf', 'PK'), 'not a 3MF');
+    refused(fn() => Files::Check('exe', 'MZ'), 'Unknown');
+});
+
+test('files: only .xefab and .stl are read from a path', function () {
+    $dir = getenv('XEFAB_DATA');
+    file_put_contents("$dir/part.stl", stl());
+    $r = Files::Read("$dir/part.stl");
+    same('stl', $r['kind']);
+    same(stl(), base64_decode($r['data']));
+    refused(fn() => Files::Read('/etc/passwd'), '.xefab and .stl');
+    refused(fn() => Files::Read("$dir/missing.stl"), 'not there', NotFound::class);
+    file_put_contents("$dir/fake.stl", 'not a model');
+    refused(fn() => Files::Read("$dir/fake.stl"), 'not an STL');
+});
+
+exec('rm -rf ' . escapeshellarg($data));
+echo "\n$passed passed, $failed failed\n";
+exit($failed ? 1 : 0);
