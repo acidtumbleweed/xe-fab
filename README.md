@@ -1,12 +1,14 @@
 # xe-fab
 
 Parts to have made, from design to delivery. Design a case for an Arduino, ESP32 or Raspberry Pi project (pick a board,
-adjust the case), or open an STL model made elsewhere; see it in 3D, export STL or 3MF for a print service, and keep
+adjust the case), or open a model made elsewhere (STL, 3MF, OBJ, STEP, or a zip of them) and see its parts; see it in
+3D, export STL or 3MF for a print service, and keep
 track of what you ordered from whom. Cases are the first thing it designs; the library, viewer, exports and orders work
 for any part.
 
 It's a [phpxe-desktop](https://github.com/acidtumbleweed/phpxe-desktop) app: PHP 8.2 and plain ES modules, no packages,
-no build step for the scripts. The geometry (solid booleans, STL, 3MF) is all in `public/js`.
+no build step for the scripts. The geometry (solid booleans, STL, 3MF, OBJ, zip) is all in `public/js`; STEP files are
+read by OpenCASCADE (`public/vendor/occt`, below).
 
 ![A Raspberry Pi 4 case, closed, with the board inside](docs/screenshots/design.png)
 ![The same case laid out for the print bed, with its order](docs/screenshots/print-bed.png)
@@ -36,7 +38,19 @@ In a browser: `composer build && php -S 127.0.0.1:8191 -t public public/index.ph
 - **Order** tab: status (draft, ready, ordered, received, archived), service, material, colour, quantity, price, date,
   tracking and the order page; the parts' volume and solid weight in that material; **Copy an order summary** for a
   quote request. **Notes** keeps anything else.
-- **Open…** an STL file: it becomes a model project (viewed, measured, exported as 3MF, ordered; not edited).
+- **Open…** a model: it becomes a model project (viewed, measured, exported, ordered; not reshaped). Its parts are what
+  the file has:
+  - **3MF**: each object, by name and colour (components, transforms, units and the production extension's separate
+    model files are followed);
+  - **STEP**: each shape of the product tree, named and coloured as in the CAD program;
+  - **OBJ**: each object (`o`) or group (`g`);
+  - **STL**: each separate body (an STL has no names, but the pieces of a kit don't touch);
+  - **zip** (as Claude and many sites hand them out): every STL, 3MF, OBJ and STEP file inside, named after its file.
+- **Parts** tab (for a model): name, colour, size and volume of each part; show or hide it, **Only** this one, and hover
+  or select one to see it alone in the view; **STL**/**3MF** saves one part by itself. **Apart** spreads the parts from
+  the middle. Export STL/3MF then saves the shown parts (3MF with each part named and coloured; an STL exported whole
+  is the file as it came), and the order's volume and weight count the shown parts. The changes are kept with the
+  project.
 
 Exported parts are closed, single-body meshes with consistent winding (checked for every board and option by the tests,
 and with trimesh while building it). The boards' sizes come from the makers' drawings: **measure your own board before
@@ -46,6 +60,13 @@ you order**, and print one first if the fit matters.
 
 Arduino Uno R3, Arduino Nano, ESP32 DevKitC V4, ESP32-S3 DevKitC-1, NodeMCU ESP8266 (v2), Raspberry Pi Pico, Pi Zero 2 W,
 Pi 4 Model B, Pi 5, and a custom board to describe yourself. A new one is an entry in `public/js/boards.js`.
+
+## STEP
+
+STEP files are read by [occt-import-js](https://github.com/kovacsv/occt-import-js) 0.0.23 (OpenCASCADE built for
+WebAssembly, LGPL-2.1), unmodified in `public/vendor/occt` with its licences. It's about 7.6 MB, loaded only when a STEP
+file is opened, in a worker so a big file doesn't freeze the window. A STEP file that only points at others kept beside
+it (an "external references" assembly) has no shapes of its own: zip it with those files, or export one file from CAD.
 
 ## Coming
 

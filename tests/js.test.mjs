@@ -200,6 +200,15 @@ test('zip: every model file inside, named after its file; other files skipped', 
   await assert.rejects(readModel('empty.zip', zip([{ name: 'a.txt', data: new TextEncoder().encode('x') }])), /no STL/);
 });
 
+test('STEP: read through OpenCASCADE, in millimetres, with its colour', async () => {
+  const { readFileSync } = await import('node:fs');
+  const m = await readModel('cube.stp', new Uint8Array(readFileSync(new URL('./fixtures/cube.stp', import.meta.url))));
+  assert.equal(m.format, 'step');
+  assert.equal(m.parts.length, 1);
+  assert.ok(Math.abs(meshVolume(m.parts[0].positions) - 27e6) < 1, 'a 300 mm cube');
+  assert.match(m.parts[0].color, /^#[0-9a-f]{6}$/);
+});
+
 for (const run of pending) await run();
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

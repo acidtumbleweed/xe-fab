@@ -15,11 +15,17 @@ build/ by `composer build`), plain ES modules in public/js (no build step, no pa
   merging, slivers dropped, centre fans) and is what the view and every export use. Geometry that only *touches*
   (tangent standoff and wall) can't be closed: the generator joins such parts (standoff webs) instead. Tests check
   every board × lid option for open edges; keep them green after any geometry change.
-- **Files** (`files.js`): binary STL out, STL in (binary/ASCII), 3MF out (stored zip, indexed mesh, millimetres).
-  Exports use the print layout (`lidForPrinting`: the lid upside down beside the base).
+- **Files** (`files.js`): binary STL out, STL in (binary/ASCII), 3MF out (stored zip, indexed mesh, millimetres,
+  colours as basematerials). Case exports use the print layout (`lidForPrinting`: the lid upside down beside the base).
+- **Models** (`import.js` `readModel(name, bytes)` → {format, parts: [{name, positions, color}], notes}): 3MF (zip with
+  deflate via DecompressionStream, units, components, `p:path`, transforms, colours), OBJ (o/g), STL split into bodies
+  (`splitBodies`), zips of those, STEP (`step.js`: vendored occt-import-js in public/vendor/occt, a worker in the page,
+  direct in Node). The file is kept as it came (`models/<id>.<format>`); the person's part edits are the project's
+  `parts` ([{name?, color?, hidden?}] by index, `Projects::Parts`), reset when the file changes. `parts-panel.js` = the
+  Parts tab; main.js draws a model as `part:<i>` meshes.
 - **Server** (`src/App.php`, API list at its top): projects (`Projects.php`, temp file + rename, ids 16 hex), model
-  STLs in `models/`. Paths on disk only from dialogs answered in PHP (`Files::Save/Open`) or the install's openUrl
-  (`/open?path=` → the page → POST /files/import), and only .stl/.3mf/.xefab, checked by content. Data folder =
+  files in `models/`. Paths on disk only from dialogs answered in PHP (`Files::Save/Open`) or the install's openUrl
+  (`/open?path=` → the page → POST /files/import), and only .xefab and the model kinds (`Files::MODELS`), checked by content. Data folder =
   phpxe-desktop's, else storage/, `XEFAB_DATA` overrides. No mbstring.
 - Text from projects goes in with textContent (`dom.js` `el()`).
 - AI comes later through xe-agent (see ../xe-shader for the pattern: copied `XeAgent.php` client, `AgentStatus`,
