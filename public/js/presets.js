@@ -74,7 +74,7 @@ export function presetNotes(key, options = {}) {
   if (key === 'fashion') {
     const s = set.h / DOLL_HEIGHT;
     return `Fashion doll for ${how}, ${set.h} mm tall, on ball joints with a gap of ${g.toFixed(2)} mm. In the model, knees and elbows bend about 70° before parts meet, the arms and legs turn on their slanted seams (she sits with her knees apart), and the head turns all the way and nods a little; not tried on a print. ` +
-      `The head is bald for a wig: about ${Math.round(80 * s)} mm round (${(80 * s / 25.4).toFixed(1)} in), above the ears. Eyes are smooth for painting irises; brows and lips are for paint too. ` +
+      `The head is bald for a wig: about ${Math.round(81 * s)} mm round (${(81 * s / 25.4).toFixed(1)} in), above the ears. Eyes are smooth for painting irises; brows and lips are for paint too. ` +
       'Small parts and paint: not for children under 3, and a toy to sell needs its own safety testing.';
   }
   return `Made for ${how}, ${set.h} mm tall. Ball joints with a gap of ${g.toFixed(2)} mm round each ball${g === FITS[set.process].gap ? ' (the usual for it)' : ''}. ` +

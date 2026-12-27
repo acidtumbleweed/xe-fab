@@ -75,7 +75,7 @@ build/ by `composer build`), plain ES modules in public/js (no build step, no pa
   distances too small (meshes stayed right, checks didn't). Values past `far` are only bounds, so a later blend wider than the gap carried
   the error to the surface (a rim on the doll): makeBuild folds with `far` + the part's `widest` blend, and an add is
   skipped only beyond its blend's reach. `presets.js`: piece, kit, doll, fashion (`fashion-doll.js`: an
-  original woman, written at 287 mm and scaled; one body divided by seam planes, so torso and limb share the skin; seams
+  original woman, written at 284 mm and scaled; one body divided by seam planes, so torso and limb share the skin; seams
   through the shoulder and hip balls, cups and `bend` slots at elbows and knees; the face placed on `skin(x, z)`, lips = tapered rolls (lofts along x); blends of two cells or more, or none: between is ragged; bald for a
   wig; its suit is moulded on: keep it plain, no anatomical detail), joints (the joint test: a row of five sockets at `testGaps` per `testRows` size (S, M, L from `JOINT_SIZES`), gaps engraved, a ball per row; its
   `presetNotes` go in the project's notes; `gap` overrides the process's usual for any figure); the kit and doll share

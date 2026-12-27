@@ -2,7 +2,7 @@
 // high-necked bodysuit, with a sculpted face, a smooth bald head for a wig, hands and bare feet, in 10 parts. The body is one
 // continuous form (lofts and ellipsoids) divided at the joints, so its surface runs on across every seam.
 //
-// Written in millimetres for a doll 287 mm tall, facing -y, feet on z = 0; k() scales it. Joints follow the process
+// Written in millimetres for a doll 284 mm tall, facing -y, feet on z = 0; k() scales it. Joints follow the process
 // (`fit`, presets.js FITS) and don't scale below what it can make:
 //   neck, shoulders and hips: the ball turns in its socket about the seam's own axis, the seam a plane through the joint;
 //   elbows and knees: a cup round the socket's housing, cut back on the inside of the bend, and a slot the neck swings in.
@@ -10,7 +10,7 @@
 import { distanceOf } from './sculpt.js';
 
 export const DOLL_HEIGHT = 290;
-const FORM = 287; // the crown's height in the shapes below
+const FORM = 284; // the crown's height in the shapes below
 
 const r2 = (n) => Math.round(n * 100) / 100;
 const add = (a, b, f = 1) => a.map((v, i) => v + b[i] * f);
@@ -35,7 +35,7 @@ export function fashionDoll(height, fit, colors = {}) {
   const K = (v) => v.map(k), R = (v) => v.map(r2);
   const C = { skin: '#e3b795', suit: '#2f7f86', ...colors };
 
-  // Shapes, in the 290 mm doll's millimetres.
+  // Shapes, in the 284 mm doll's millimetres.
   const egg = (name, size, at, more = {}) => ({ name, shape: 'ellipsoid', size: K(size), at: K(at), ...more });
   const limb = (name, from, to, r, rEnd, more = {}) => ({ name, shape: 'capsule', from: K(from), to: K(to), r: k(r), r2: k(rEnd), ...more });
   const line = (name, points, r, more = {}) => ({ name, shape: 'stroke', points: points.map(K), r: k(r), ...more });
@@ -50,10 +50,10 @@ export function fashionDoll(height, fit, colors = {}) {
   };
   const J = {
     neck: joint([0, 1.2, 236], 3.8, [0, 0, 1]),
-    shoulder: joint([22.4, 0.8, 229.5], 4, [Math.sin(1.13), 0, -Math.cos(1.13)]),
-    elbow: joint([28.4, 1.4, 181], 2.7, [0.05, 0, -1]),
-    hip: joint([12.6, 0.6, 148], 6, [Math.sin(0.87), 0, -Math.cos(0.87)]),
-    knee: joint([10.8, 0, 79], 4.3, [0, 0, -1]),
+    shoulder: joint([24, 0.8, 228.4], 4, [Math.sin(1.13), 0, -Math.cos(1.13)]),
+    elbow: joint([33, 1.4, 181], 2.8, [0.09, 0, -1]),
+    hip: joint([14.2, 0.6, 149.5], 6, [Math.sin(0.87), 0, -Math.cos(0.87)]),
+    knee: joint([11.8, 0, 79], 4.4, [0, 0, -1]),
   };
   // Everything beyond a plane (through the joint, `off` along d) in a block `wide` across and `deep`.
   const beyond = (name, j, d, off, wide, deep) => {
@@ -75,34 +75,35 @@ export function fashionDoll(height, fit, colors = {}) {
       { name: `${name} slot`, shape: 'box', size: R([fit.slot, 2 * j.R + 1, j.R + 0.5]), at: R(add(j.at, u, (j.R + 0.5) / 2)), turn: R([0, ry, 0]), op: 'cut' },
     ];
   };
-  // A bend's slot: the neck's way from straight on round to the inside (side: +1 toward +y, -1 toward -y).
+  // A bend's slot: the neck's way from straight on round to the inside (side: +1 toward +y, -1 toward -y), in the plane
+  // the limb hangs in.
   const bend = (name, j, side) => {
     const w = j.neck + fit.gap + 0.1, L = j.R + 1.5;
-    return [0.3, 0.6, 0.9, 1.2, 1.5].map((a, i) => ({ name: `${name} bend ${i + 1}`, shape: 'capsule', from: R(j.at), to: R(add(j.at, [0, side * Math.sin(a), -Math.cos(a)], L)), r: r2(w), op: 'cut' }));
+    return [0.3, 0.6, 0.9, 1.2, 1.5].map((a, i) => ({ name: `${name} bend ${i + 1}`, shape: 'capsule', from: R(j.at), to: R(add(j.at, [j.axis[0], -side * j.axis[2] * Math.sin(a), j.axis[2] * Math.cos(a)], L)), r: r2(w), op: 'cut' }));
   };
 
   // ---- The body ---------------------------------------------------------------------------------------------------
   const pair = (list) => [...list, ...list.map(flip)];
-  const seat = pair([egg('Left seat', [10.2, 9.2, 10.4], [9.2, 7.4, 150], bl(5))]);
+  const seat = pair([egg('Left seat', [12, 10.6, 11.6], [10.8, 9.2, 150.5], bl(5))]);
   const trunk = [
     body('Trunk', [
-      [136, 9, 8.6, 11, 0, 0.8], [142, 17, 10.4, 13], [148, 22.6, 11.4, 14.6], [154, 24.4, 11.8, 14.8], [161, 23.4, 11.7, 14], [170, 19.6, 11, 11.8], [178, 16.4, 10, 9.8],
-      [185, 15.3, 9.5, 9], [193, 16.4, 9.8, 9.4], [203, 18.8, 10.6, 10.6], [213, 20.4, 10.4, 11.6], [222, 20.6, 9.2, 11.6], [230, 18.4, 7.8, 10.2], [236, 12.6, 6.8, 8.6], [240.5, 8.4, 6.9, 7.6, 0, 0.8], [243, 7.6, 6.9, 7.2, 0, 1],
+      [136, 10, 9, 12.4, 0, 0.8], [142, 20, 11.4, 15], [148, 26.6, 12.4, 16.8, 0, 0.5], [154, 28.6, 12.6, 17.2, 0, 0.6], [161, 27.4, 12.3, 16, 0, 0.1], [170, 22.6, 11.2, 13, 0, -0.8], [178, 19.2, 10.5, 11, 0, -1.4],
+      [185, 17.5, 10, 10.2, 0, -1.4], [193, 18.3, 10.3, 10.5, 0, -0.9], [203, 20.6, 11, 11.4, 0, 0], [213, 22.6, 11.4, 12.3, 0, 0.7], [222, 22.6, 10.4, 12.2, 0, 1], [230, 19.8, 8.6, 10.6, 0, 0.8], [236, 13.2, 7, 8.8], [240.5, 8.6, 6.9, 7.6, 0, 0.8], [243, 7.6, 6.9, 7.2, 0, 1],
     ], { round: k(1.2) }),
-    egg('Bust bridge', [7, 5.4, 6], [0, -7.2, 210.5], bl(5)),
+    egg('Bust bridge', [7.6, 5.8, 6.6], [0, -7.8, 209.8], bl(5)),
     ...pair([
-      egg('Left bust', [8.2, 7.4, 7.8], [7.9, -6.6, 210.5], bl(5)),
-      limb('Left shoulder line', [8, 1, 233.4], [22, 0.8, 230], 5.4, 6.4, bl(5)),
+      egg('Left bust', [9.4, 8.8, 8.9], [8.9, -7.4, 209.8], bl(5)),
+      limb('Left shoulder line', [8, 1, 233.4], [23.6, 0.8, 228.8], 5.8, 6.6, bl(5)),
     ]),
     ...seat,
   ];
   const thigh = body('Left thigh', [
-    [79, 6.7, 7.2, 6.9, 10.8, 0], [86, 7.2, 7.8, 7.1, 10.9, -0.2], [97, 8.4, 8.9, 8.3, 11.1, -0.3], [112, 10, 10.4, 10.2, 11.5, -0.2], [126, 11.2, 11.4, 11.8, 12, 0], [138, 12, 11.9, 13, 12.5, 0.4], [150, 12, 11.7, 13.6, 12.7, 0.5], [159, 11, 11, 13, 13, 0.6], [167, 8, 9, 10, 13, 0.6],
+    [79, 7.4, 7.9, 7.5, 11.8, 0], [86, 8.1, 8.7, 8, 12, -0.2], [97, 9.9, 10.2, 9.6, 12.3, -0.3], [112, 12, 12.1, 12, 12.9, -0.2], [126, 13.3, 13.1, 13.8, 13.7, 0], [138, 14, 13.5, 15.6, 14.4, 0.4], [150, 14, 13, 16.4, 14.8, 0.6], [159, 12.6, 12, 15.4, 15, 0.6], [167, 9.6, 10, 11.6, 15, 0.6],
   ], { round: k(4), ...bl(4) });
   const upperArm = body('Left upper arm', [
-    [180, 4.7, 4.8, 4.8, 28.4, 1.4], [188, 4.8, 5, 4.9, 28, 1.3], [200, 5.4, 5.7, 5.7, 27.1, 1.1], [212, 5.9, 6.2, 6.2, 26, 0.9], [222, 6.5, 6.7, 6.7, 24.6, 0.8], [230, 6.7, 6.8, 6.8, 23.2, 0.8], [235, 4.6, 4.8, 4.8, 22, 0.8],
+    [180, 5.2, 5.3, 5.3, 33, 1.4], [188, 5.4, 5.6, 5.5, 32, 1.3], [200, 6, 6.4, 6.4, 30.3, 1.1], [212, 6.6, 7, 7, 28.4, 0.9], [221, 7, 7.2, 7.2, 26.4, 0.8], [228.6, 6.9, 7.1, 7.1, 24.8, 0.8], [233.4, 4.8, 4.9, 4.9, 23.7, 0.8],
   ], { round: k(3), ...bl(3) });
-  const shoulderCap = { name: 'Left shoulder cap', shape: 'sphere', r: r2(Math.max(7.6 * s, J.shoulder.cup + 1.1)), at: R(J.shoulder.at), blend: k(2) };
+  const shoulderCap = { name: 'Left shoulder cap', shape: 'sphere', r: r2(Math.max(7.4 * s, J.shoulder.cup + 1.1)), at: R(J.shoulder.at), blend: k(2) };
 
   // A loft without what's under a height (the torso needs only the tops of the limbs).
   const above = (n, z) => ({ ...n, sections: n.sections.filter((q) => q.at[2] >= z * s) });
@@ -141,7 +142,7 @@ export function fashionDoll(height, fit, colors = {}) {
     const h = RIM * j.cup + fit.clear;
     return [beyond(`${name} end`, j, [0, 0, -1], -h, 5 * j.cup, 5 * j.cup), beyond(`${name} end inside`, j, [0, side * Math.sin(0.38), -Math.cos(0.38)], -h * Math.cos(0.38), 5 * j.cup, 5 * j.cup)];
   };
-  const kneeOut = outer(J.knee, 7.2), elbowOut = outer(J.elbow, 5);
+  const kneeOut = outer(J.knee, 7.8), elbowOut = outer(J.elbow, 5.5);
 
   // Thigh, with the knee's housing.
   const hipSkin = [
@@ -149,7 +150,7 @@ export function fashionDoll(height, fit, colors = {}) {
   ];
   const thighPart = { name: 'Left thigh', color: C.skin, shapes: [
     ...hipSkin,
-    egg('Left knee front', [4.6, 3.4, 5], [10.8, -4.4, 82.5], bl(3)),
+    egg('Left knee front', [5, 3.8, 5.4], [11.8, -4.8, 82.5], bl(3)),
     { name: 'Left inside', shape: 'box', size: R([80 * s, 80 * s, 120 * s]), at: R([-40 * s + Math.max(0.35, 0.4 * s), 0, 130 * s]), op: 'cut' },
     ...skinEnd('Left knee skin', J.knee, 1),
     ...far('Left hip', J.hip, 110 * s, 60 * s),
@@ -164,17 +165,17 @@ export function fashionDoll(height, fit, colors = {}) {
   const shin = { name: 'Left shin', color: C.skin, shapes: [
     { name: 'Left knee round', shape: 'sphere', r: r2(kneeOut), at: R(kn.at) },
     body('Left shin', [
-      [9, 3.9, 4.2, 5, 10.2, 1.6], [14, 3.7, 4, 4.6, 10.2, 1.2], [22, 3.7, 3.9, 4, 10.3, 0.9], [34, 4.7, 4.6, 5.2, 10.5, 0.8], [47, 6.4, 5.7, 7.8, 10.7, 0.8], [58, 7.2, 6.3, 9, 10.8, 0.6], [68, 7, 6.7, 7.8, 10.8, 0.2], [78, 6.9, 7.2, 6.6, 10.8, 0],
+      [9, 4, 4.3, 5, 11.2, 1.6], [14, 3.9, 4.2, 4.8, 11.2, 1.2], [22, 4.2, 4.3, 4.6, 11.3, 0.9], [34, 5.6, 5.1, 6.4, 11.5, 0.8], [47, 7.8, 6.4, 9.6, 11.7, 0.8], [58, 8.7, 7, 10.8, 11.8, 0.6], [68, 8.2, 7.3, 9.2, 11.8, 0.2], [78, 7.6, 7.9, 7.2, 11.8, 0],
     ], { round: k(2), ...bl(3) }),
-    egg('Left kneecap', [3.7, 2.6, 4.2], [10.8, -6, 75.4], bl(2.5)),
-    egg('Left ankle outside', [1.7, 1.9, 1.9], [13.4, 1.6, 11.4], bl(1.6)),
-    egg('Left ankle inside', [1.7, 1.9, 1.9], [7.2, 1, 12.4], bl(1.6)),
-    egg('Left heel', [4.1, 4.8, 4.6], [10.2, 3.6, 4.3], bl(2.5)),
-    limb('Left instep', [10.2, -1.5, 9], [10.8, -17, 4.2], 4, 3.1, bl(3)),
-    limb('Left outer edge', [11.6, 2, 3.2], [13.4, -17, 2.7], 2.9, 2.6, bl(2.5)),
-    egg('Left ball of the foot', [5.4, 6, 2.9], [10.9, -18, 2.8], bl(2.5)),
+    egg('Left kneecap', [3.7, 2.6, 4.2], [11.8, -6.6, 75.4], bl(2.5)),
+    egg('Left ankle outside', [1.7, 1.9, 1.9], [14.4, 1.6, 11.4], bl(1.6)),
+    egg('Left ankle inside', [1.7, 1.9, 1.9], [8.2, 1, 12.4], bl(1.6)),
+    egg('Left heel', [4.1, 4.8, 4.6], [11.2, 3.6, 4.3], bl(2.5)),
+    limb('Left instep', [11.2, -1.5, 9], [11.8, -17, 4.2], 4, 3.1, bl(3)),
+    limb('Left outer edge', [12.6, 2, 3.2], [14.4, -17, 2.7], 2.9, 2.6, bl(2.5)),
+    egg('Left ball of the foot', [5.4, 6, 2.9], [11.9, -18, 2.8], bl(2.5)),
     ...[[7.1, -25.4, 2.05, 3.7, 2], [9.9, -25.6, 1.5, 3.4, 1.7], [12.2, -24.6, 1.4, 3.2, 1.6], [14.2, -23, 1.3, 3, 1.5], [15.9, -20.9, 1.25, 2.8, 1.4]]
-      .map(([x, y, rx, ry, rz], i) => egg(`Left toe ${i + 1}`, [rx, ry, rz], [x, y, rz], { ...bl(0.7), turn: [0, 0, -4 - i * 2] })),
+      .map(([x, y, rx, ry, rz], i) => egg(`Left toe ${i + 1}`, [rx, ry, rz], [x + 1, y, rz], { ...bl(0.7), turn: [0, 0, -4 - i * 2] })),
     { name: 'Left sole', shape: 'box', size: R([40 * s, 70 * s, 10 * s]), at: R([10.5 * s, -8 * s, -5 * s]), op: 'cut' },
     ...cup('Left knee', kn, 1),
     ...ball('Left knee', kn, kn.cup + 1.5),
@@ -184,7 +185,7 @@ export function fashionDoll(height, fit, colors = {}) {
   // Upper arm, with the elbow's housing.
   const el = J.elbow;
   const arm = { name: 'Left upper arm', color: C.skin, shapes: [
-    { ...upperArm, blend: 0 }, shoulderCap,
+    { ...upperArm, blend: 0 }, shoulderCap, trunk.find((n) => n.name === 'Left shoulder line'),
     { ...trunk[0], name: 'Rib room', blend: 0, sections: trunk[0].sections.map((q) => ({ at: q.at, size: q.size.map((v) => r2(v + fit.clear + 1.6 * s)) })), op: 'cut' },
     ...skinEnd('Left elbow skin', el, -1),
     ...far('Left shoulder', J.shoulder, 40 * s, 40 * s),
@@ -196,16 +197,16 @@ export function fashionDoll(height, fit, colors = {}) {
 
   // Forearm and hand, the palm toward the thigh.
   const finger = (name, y, z, len, r, lean) => {
-    return [line(`Left ${name}`, [[32.4, y, z + 1], [32.5, y + lean * 0.3, z - len * 0.35], [32.1, y + lean * 0.7, z - len * 0.7], [31.3, y + lean, z - len]], r, bl(0.5))];
+    return [line(`Left ${name}`, [[37.7, y, z + 1], [37.8, y + lean * 0.3, z - len * 0.35], [37.4, y + lean * 0.7, z - len * 0.7], [36.6, y + lean, z - len]], r, bl(0.5))];
   };
   const forearm = { name: 'Left forearm', color: C.skin, detail: 'normal', shapes: [
     { name: 'Left elbow round', shape: 'sphere', r: r2(elbowOut), at: R(el.at) },
     body('Left forearm', [
-      [134, 2.3, 3.2, 3.2, 32, -1.6], [140, 2.4, 3.3, 3.2, 31.8, -1.2], [148, 3, 3.6, 3.6, 31.2, -0.6], [160, 4.2, 4.6, 4.7, 30.1, 0.4], [170, 4.9, 5.2, 5.2, 29.2, 1.1], [180, 4.9, 5, 5, 28.4, 1.4],
+      [129, 1.8, 3.4, 3.1, 37.6, -1.7], [134, 2.3, 3.2, 3.2, 37.4, -1.6], [140, 2.6, 3.4, 3.3, 37, -1.2], [148, 3.3, 3.9, 3.9, 36.3, -0.6], [160, 4.6, 5.1, 5.1, 35.1, 0.4], [170, 5.4, 5.8, 5.7, 34, 1.1], [180, 5.3, 5.5, 5.5, 33, 1.4],
     ], { round: k(1), ...bl(2) }),
-    body('Left palm', [[124.6, 1.6, 4.2, 3.7, 32.3, -1.7], [128, 1.9, 4.4, 3.8, 32.4, -1.7], [132, 2.1, 4, 3.6, 32.3, -1.6], [136, 2.2, 3.2, 3.2, 32, -1.5]], { round: k(1.2), ...bl(1.6) }),
+    body('Left palm', [[124.6, 1.6, 4.2, 3.7, 37.6, -1.7], [128, 1.9, 4.4, 3.8, 37.7, -1.7], [132, 2.1, 4, 3.6, 37.6, -1.6], [136, 2.3, 3.3, 3.3, 37.3, -1.5]], { round: k(1.2), ...bl(1.6) }),
     ...finger('index', -4.7, 126, 10.2, 1.08, -0.5), ...finger('middle', -2.6, 125.6, 11.4, 1.1, -0.1), ...finger('ring', -0.5, 125.8, 10.5, 1.06, 0.3), ...finger('little', 1.4, 126.6, 8.4, 0.98, 0.8),
-    limb('Left thumb', [31.8, -4, 132.4], [30.6, -7, 127.4], 1.55, 1.25, bl(1.4)), limb('Left thumb tip', [30.6, -7, 127.4], [30.2, -7.6, 122.8], 1.25, 0.95, bl(0.4)),
+    limb('Left thumb', [37.1, -4, 132.4], [35.9, -7, 127.4], 1.55, 1.25, bl(1.4)), limb('Left thumb tip', [35.9, -7, 127.4], [35.5, -7.6, 122.8], 1.25, 0.95, bl(0.4)),
     ...cup('Left elbow', el, -1),
     ...ball('Left elbow', el, el.cup + 1.3),
   ] };
@@ -229,17 +230,17 @@ export function fashionDoll(height, fit, colors = {}) {
     body('Face', [
       [254.6, 2.4, 4.4, 3, 0, -6], [256.2, 4, 6, 5, 0, -5], [259, 6.2, 7.2, 7, 0, -3.6], [262, 8, 8.9, 8.4, 0, -2.2], [266, 9.4, 9.9, 9.4, 0, -1], [270, 10.1, 10, 10, 0, -0.5], [274, 10.3, 10.6, 10, 0, 0], [278, 9.8, 10.3, 10, 0, 0], [282, 7.8, 8, 8, 0, 0], [285, 4, 3.6, 4, 0, 0],
     ], { round: k(1.6), ...bl(3) }),
-    egg('Chin', [2.5, 2.2, 2], [0, -9.5, 256.4], bl(2.2)),
+    egg('Chin', [2.1, 2.1, 1.9], [0, -9.4, 256.5], bl(3)),
     ...pair([
       limb('Left jaw', [1.6, -8.2, 256.7], [5.3, -0.8, 260.6], 1.7, 2.1, bl(3.4)),
-      egg('Left cheekbone', [2.7, 3, 2.1], [6.5, -5.5, 266.6], bl(3.4)),
+      egg('Left cheekbone', [2.6, 2.9, 2.6], [6.3, -5.4, 266.2], bl(4.4)),
       egg('Left cheek', [3, 2.6, 3.1], [4.5, -7.8, 263.6], bl(4)),
     ]),
     egg('Mouth', [3.7, 2.4, 3], [0, -8.95, 261.6], bl(3)),
-    ...pair([egg('Left eye socket', [3.2, 1.7, 1.9], [4.6, -11, 270.5], { op: 'cut', ...bl(2.8) }), egg('Left brow bone', [2.8, 1.2, 0.9], [4.6, -8, 274.6], bl(3))]),
+    ...pair([egg('Left eye socket', [3.2, 1.6, 1.8], [4.7, -11.35, 270.2], { op: 'cut', ...bl(3.2) }), egg('Left brow bone', [2.6, 1, 0.9], [4.8, -7.7, 274.9], bl(3.4))]),
     limb('Nose', [0, -9.8, 272.8], [0, -13, 267.3], 0.8, 1, bl(2)),
     egg('Nose tip', [1.12, 1.15, 1.02], [0, -13.45, 266.85], bl(1.1)),
-    ...pair([egg('Left nose wing', [0.66, 1.3, 0.82], [1.12, -12, 266.2], { turn: [10, 0, -14], ...bl(1.15) })]),
+    ...pair([egg('Left nose wing', [0.6, 1.25, 0.78], [1.02, -12, 266.25], { turn: [10, 0, -14], ...bl(1.15) })]),
     limb('Nose base', [0, -11, 265.1], [0, -13, 266.1], 0.45, 0.45, bl(0.8)),
   ];
   // How far forward (y) the face is at x, z.
@@ -270,7 +271,7 @@ export function fashionDoll(height, fit, colors = {}) {
   // Roundings here are 0.3 mm or more (two cells of the mesh), or none where two forms meet: between those is ragged.
   const face = [
     ...form,
-    ...pair([egg('Left nostril', [0.34, 0.56, 0.62], [0.72, -12.85, 265.45], { turn: [-14, 0, -18], op: 'cut', ...bl(0.45) })]),
+    ...pair([egg('Left nostril', [0.32, 0.54, 0.6], [0.66, -12.85, 265.45], { turn: [-14, 0, -18], op: 'cut', ...bl(0.45) })]),
     egg('Philtrum', [0.5, 0.9, 0.9], [0, skin(0, 264.2) - 0.83, 264.2], { op: 'cut', ...bl(0.6) }),
     lip('Lower lip', lower, bl(0.35)),
     lip('Upper lip', upper, bl(0.3)),
@@ -283,9 +284,10 @@ export function fashionDoll(height, fit, colors = {}) {
       ear,
     ]),
   ];
+  const DROP = 3; // the head sits this much lower than it's written, for the neck's length
   const nk = J.neck, seam = 243.7 + fit.clear / s;
-  const neck = body('Neck', [[seam, 6, 5.5, 6, 0, 1.1], [247, 5.3, 5, 5.6, 0, 1.4], [253, 5.1, 5, 5.8, 0, 2.3], [259, 5.4, 5.6, 6.6, 0, 3], [265, 5.8, 6, 7.2, 0, 3.4]], { round: k(1.2), ...bl(2.4) });
-  parts.push({ name: 'Head', color: C.skin, detail: 'fine', shapes: [...face, neck, ...ball('Neck', nk, seam * s - nk.at[2] + 1.5 * s)] });
+  const neck = body('Neck', [[seam, 6.2, 5.7, 6.2, 0, 1.1], [247, 5.6, 5.2, 5.9, 0, 1.4], [252, 5.5, 5.2, 6.1, 0, 2.3], [259, 5.4, 5.6, 6.6, 0, 3], [265, 5.8, 6, 7.2, 0, 3.4]], { round: k(1.2), ...bl(2.4) });
+  parts.push({ name: 'Head', color: C.skin, detail: 'fine', shapes: [...face.map((n) => ({ ...n, at: R(add(n.at || [0, 0, 0], [0, 0, -DROP * s])) })), neck, ...ball('Neck', nk, seam * s - nk.at[2] + 1.5 * s)] });
 
   return { format: 1, detail: 'normal', parts };
 }
