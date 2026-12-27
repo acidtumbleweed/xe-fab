@@ -9,7 +9,9 @@ export const PRESETS = [
   { key: 'piece', name: 'Game piece', note: 'One piece on a round base: a pawn to reshape.', height: [20, 120, 30] },
   { key: 'kit', name: 'Model kit', note: 'An original robot in 13 parts on ball joints.', height: [80, 300, 120] },
   { key: 'doll', name: 'Posable doll', note: 'A doll in 13 parts on ball joints, like an artist\'s mannequin.', height: [90, 300, 140] },
+  { key: 'joints', name: 'Joint test', note: 'Five sockets at five gaps and two balls, sized for a figure: order it with the figure, or first.', height: [80, 300, 140], figure: true },
 ];
+for (const p of PRESETS) if (p.key === 'kit' || p.key === 'doll') p.joints = true;
 
 // How a print service can make it: the order's material (order-form.js MATERIALS) and a line for the New sheet.
 export const PROCESSES = {
@@ -29,14 +31,76 @@ const FITS = {
   fdm: { gap: 0.35, wall: 1.6, clear: 0.8, ball: 2.2, neck: 1, slot: 0.8 },
 };
 
-// → a recipe, or null for an unknown preset. height: the whole figure's (or piece's) in mm.
-export function presetBuild(key, { height, process = 'nylon' } = {}) {
+export const usualGap = (process) => (FITS[process] || FITS.nylon).gap;
+
+// The settings a preset is made with: height in range, the process, and the joints' gap (a figure's, or the joint
+// test's middle one: the person's own, from a test, or the process's usual).
+function settings(key, { height, process = 'nylon', gap } = {}) {
   const preset = PRESETS.find((p) => p.key === key);
   if (!preset) return null;
   const [lo, hi, dflt] = preset.height;
-  const h = Math.min(hi, Math.max(lo, Number(height) || dflt));
-  if (key === 'piece') return piece(h);
-  return figure(key, h, FITS[process] || FITS.nylon);
+  const proc = FITS[process] ? process : 'nylon';
+  const g = Number(gap) > 0 ? Math.min(0.6, Math.max(0.05, Math.round(Number(gap) * 100) / 100)) : FITS[proc].gap;
+  return { preset, h: Math.min(hi, Math.max(lo, Number(height) || dflt)), process: proc, fit: { ...FITS[proc], gap: g } };
+}
+
+// → a recipe, or null for an unknown preset. height: the whole figure's (or piece's) in mm; for the joint test, the
+// figure's it is for.
+export function presetBuild(key, options = {}) {
+  const set = settings(key, options);
+  if (!set) return null;
+  if (key === 'piece') return piece(set.h);
+  if (key === 'joints') return jointTest(set.h, set.fit);
+  return figure(key, set.h, set.fit);
+}
+
+// The project's notes for a preset: what it was made for and how to use it.
+export function presetNotes(key, options = {}) {
+  const set = settings(key, options);
+  if (!set || key === 'piece') return '';
+  const how = PROCESSES[set.process].name, g = set.fit.gap;
+  if (key === 'joints') {
+    const gaps = testGaps(g).map((v) => `${Math.round(v * 100)} = ${v.toFixed(2)} mm`).join(', ');
+    return `Joint test for a ${set.h} mm figure made in ${how}. The number by each socket is the gap round the ball in hundredths of a millimetre (${gaps}). ` +
+      'Push a ball into each socket and turn it: choose the socket the ball snaps into and that holds a pose without being hard to move. ' +
+      'Make the figure with that gap (Joint gap in New…, or ask the assistant to change the joints\' gaps).';
+  }
+  return `Made for ${how}, ${set.h} mm tall. Ball joints with a gap of ${g.toFixed(2)} mm round each ball${g === FITS[set.process].gap ? ' (the usual for it)' : ''}. ` +
+    'Order each part as it is; the balls snap into the sockets (warm nylon or tough resin first if one is tight).';
+}
+
+const testGaps = (g) => [-0.1, -0.05, 0, 0.05, 0.1].map((d) => Math.max(0.05, Math.round((g + d) * 100) / 100));
+
+// Five sockets in a row on a plate, each with its gap engraved in front (hundredths of a mm), and two balls on handles
+// sitting in the second and fourth, all at the size of a figure's middle joints (knees, shoulders).
+function jointTest(height, fit) {
+  const s = height / 122, r = Math.max(fit.ball, 3 * s), neck = Math.max(fit.neck, r * 0.5);
+  const gaps = testGaps(fit.gap), Rmax = r + Math.max(...gaps) + fit.wall;
+  const t = 2.5, zc = t + Rmax - 0.8, pitch = 2 * Rmax + 3, size = fit.wall >= 1.6 ? 4 : 3; // FDM: bigger numbers
+  const xs = gaps.map((_, i) => (i - 2) * pitch);
+  const plate = [{ name: 'Plate', shape: 'box', size: P([5 * pitch, 2 * Rmax + 9, t]), round: 0.8, at: P([0, -3, t / 2]) }];
+  const sockets = gaps.flatMap((g, i) => {
+    const R = r + g + fit.wall, open = Math.min(0.85 * r, neck + g + 0.6), at = [xs[i], 0, zc];
+    return [
+      { name: `Housing ${i + 1}`, shape: 'sphere', r: r2(R), at: P(at), blend: 0.8 },
+      { name: `Socket ${i + 1}`, shape: 'sphere', r: r2(r + g), at: P(at), op: 'cut' },
+      { name: `Opening ${i + 1}`, shape: 'capsule', from: P(at), to: P([at[0], 0, zc + R + 2]), r: r2(open), op: 'cut' },
+      { name: `Slot ${i + 1}`, shape: 'box', size: P([fit.slot, 2 * R + 1, R + 0.5]), at: P([at[0], 0, zc + (R + 0.5) / 2]), op: 'cut' },
+      { name: `Gap ${i + 1}`, shape: 'text', text: String(Math.round(g * 100)), size, stroke: size === 4 ? 0.8 : 0.6, depth: 1.2, at: P([at[0], -(Rmax + 4), t]), op: 'cut' },
+    ];
+  });
+  const ball = (name, i) => {
+    const R = r + gaps[i] + fit.wall, at = [xs[i], 0, zc], start = zc + R + fit.clear, hr = Math.max(3, 1.2 * r);
+    return { name, color: '#3d6fb6', shapes: [
+      { name: 'Ball', shape: 'sphere', r: r2(r), at: P(at) },
+      { name: 'Neck', shape: 'capsule', from: P(at), to: P([at[0], 0, start + 0.5]), r: r2(neck), blend: 0.5 },
+      { name: 'Handle', shape: 'cylinder', r: r2(hr), h: 3, round: 0.6, at: P([at[0], 0, start + 1.5]) },
+    ] };
+  };
+  return { format: 1, detail: 'fine', parts: [
+    { name: 'Socket plate', color: '#b8b8c0', shapes: [...plate, ...sockets] },
+    ball('Ball A', 1), ball('Ball B', 3),
+  ] };
 }
 
 function piece(h) {

@@ -64,7 +64,8 @@ build/ by `composer build`), plain ES modules in public/js (no build step, no pa
   the others' distances). A cut may only be skipped outside its box (inside, it can be deep): skipping it there made
   distances too small (meshes stayed right, checks didn't). Values past `far` are only bounds, so a later blend wider than the gap carried
   the error to the surface (a rim on the doll): makeBuild folds with `far` + the part's `widest` blend, and an add is
-  skipped only beyond its blend's reach. `presets.js`: piece, kit, doll; the kit and doll share
+  skipped only beyond its blend's reach. `presets.js`: piece, kit, doll, joints (the joint test: five sockets at `testGaps`, gap engraved, two balls; its
+  `presetNotes` go in the project's notes; `gap` overrides the process's usual for any figure); the kit and doll share
   `skeleton()` and `figure()` (ball on the outer part, housing/socket/opening/slot on the inner; gaps and walls by
   process (`FITS`: nylon, resin, fdm; `PROCESSES` names them and sets the order's material: the person orders from print
   services and can't test-print), absolute; bodies start clear of the housing above; pairs kept apart at the middle). Tests make every preset

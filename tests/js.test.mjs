@@ -10,7 +10,7 @@ import { build, lidForPrinting } from '../public/js/enclosure.js';
 import { indexMesh, meshBounds, meshVolume, readStl, write3mf, writeStl, crc32, zip } from '../public/js/files.js';
 import { readModel, splitBodies } from '../public/js/import.js';
 import { distanceOf, makeBuild, normalizeBuild, piecesOf, simplify, surface } from '../public/js/sculpt.js';
-import { PRESETS, presetBuild } from '../public/js/presets.js';
+import { PRESETS, presetBuild, presetNotes } from '../public/js/presets.js';
 
 let passed = 0, failed = 0;
 const pending = [];
@@ -523,7 +523,7 @@ test('builds: the mesh lies on the shapes, wide blends included (skipped shapes 
 });
 
 test('builds: the presets fit together at any height, for each process', () => {
-  assert.deepEqual(PRESETS.map((p) => p.key), ['piece', 'kit', 'doll']);
+  assert.deepEqual(PRESETS.map((p) => p.key), ['piece', 'kit', 'doll', 'joints']);
   for (const [key, height, process] of [['piece', 30, 'nylon'], ['kit', 80, 'fdm'], ['kit', 120, 'nylon'], ['kit', 160, 'resin'], ['doll', 90, 'resin'], ['doll', 140, 'nylon'], ['doll', 220, 'fdm']]) {
     const { build, problems } = normalizeBuild(presetBuild(key, { height, process }));
     assert.deepEqual(problems, [], key);
@@ -543,6 +543,29 @@ test('builds: the presets fit together at any height, for each process', () => {
     }
   }
   assert.equal(presetBuild('nothing'), null);
+  // A gap from a joint test goes into every socket.
+  const tuned = presetBuild('doll', { process: 'nylon', gap: 0.3 });
+  const knee = (b, part, n) => b.parts.find((p) => p.name === part).shapes.find((s) => s.name === n).r;
+  assert.ok(Math.abs(knee(tuned, 'Left thigh', 'Left knee socket') - knee(tuned, 'Left shin', 'Left knee ball') - 0.3) < 0.011);
+});
+
+test('builds: the joint test has five sockets at five gaps, two balls in them, and clean fits', () => {
+  for (const [height, process, gap] of [[140, 'nylon'], [80, 'resin'], [300, 'fdm', 0.4]]) {
+    const raw = presetBuild('joints', { height, process, gap });
+    const { build, problems } = normalizeBuild(raw);
+    assert.deepEqual(problems, [], `${height} ${process}`);
+    const plate = build.parts[0].shapes, ball = build.parts[1].shapes.find((s) => s.name === 'Ball');
+    const gaps = plate.filter((s) => /^Socket /.test(s.name)).map((s) => Math.round((s.r - ball.r) * 100));
+    const mid = Math.round((gap || { nylon: 0.25, resin: 0.2, fdm: 0.35 }[process]) * 100);
+    assert.deepEqual(gaps, [mid - 10, mid - 5, mid, mid + 5, mid + 10]);
+    assert.deepEqual(plate.filter((s) => s.shape === 'text').map((s) => s.text), gaps.map(String), 'each socket says its gap');
+    const made = makeBuild(build, 'preview');
+    assert.deepEqual(made.notes, [], `${height} ${process}`);
+    assert.deepEqual(made.parts.map((p) => p.name), ['Socket plate', 'Ball A', 'Ball B']);
+    for (const p of made.parts) assert.equal(openEdgesIn(p.positions), 0, p.name + ' closed');
+  }
+  assert.match(presetNotes('joints', { height: 140, process: 'resin' }), /10 = 0\.10 mm, 15 = 0\.15 mm, 20 = 0\.20 mm, 25 = 0\.25 mm, 30 = 0\.30 mm/);
+  assert.match(presetNotes('doll', { process: 'nylon', gap: 0.3 }), /gap of 0\.30 mm/);
 });
 
 function concatAll(list) {

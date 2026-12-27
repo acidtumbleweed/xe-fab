@@ -19,7 +19,7 @@ import { partsPanel } from './parts-panel.js';
 import { loadImage, sectionTile, sheet } from './pictures.js';
 import { STATUSES, orderForm } from './order-form.js';
 import { recipePanel } from './recipe-panel.js';
-import { PRESETS, PROCESSES, presetBuild } from './presets.js';
+import { PRESETS, PROCESSES, presetBuild, presetNotes, usualGap } from './presets.js';
 import { makeBuildAsync, normalizeBuild } from './sculpt.js';
 import { Viewer, smoothNormals } from './viewer.js';
 
@@ -619,14 +619,21 @@ for (const r of $$('#new-form input[name=kind]')) r.addEventListener('change', n
 // What the chosen process is good for, and what its gaps are, under the choice (the joints only matter for figures).
 function processNote() {
   const f = $('#new-form'), p = PROCESSES[f.elements.process.value], note = $('#process-note');
-  note.hidden = f.elements.kind.value !== 'build' || !p || f.elements.preset.value === 'piece';
-  if (p) note.textContent = `${p.name}: ${p.note}. The joints' gaps are made for it.`;
+  const preset = PRESETS.find((x) => x.key === f.elements.preset.value), joints = preset && (preset.joints || preset.figure);
+  note.hidden = f.elements.kind.value !== 'build' || !p || !joints;
+  $('#gap-field').hidden = !joints;
+  $('#gap-label').textContent = preset?.figure ? 'Middle gap (mm)' : 'Joint gap (mm)';
+  f.elements.gap.placeholder = `${usualGap(f.elements.process.value).toFixed(2)} usual`;
+  if (p) note.textContent = preset?.figure
+    ? `${p.name}: ${p.note}. The sockets' gaps go 0.1 mm either side of the middle one; leave it empty for the usual.`
+    : `${p.name}: ${p.note}. The joints' gaps are made for it; put in a gap only if a joint test showed a better one.`;
 }
 
 // A preset's usual height, and the heights it can be made at.
 function presetSize() {
   const f = $('#new-form'), p = PRESETS.find((x) => x.key === f.elements.preset.value) || PRESETS[0];
   Object.assign(f.elements.height, { min: p.height[0], max: p.height[1], value: p.height[2] });
+  $('#height-label').textContent = p.figure ? 'For a figure (mm tall)' : 'Height (mm)';
   processNote();
 }
 
@@ -642,10 +649,12 @@ $('#new-form').addEventListener('submit', async (e) => {
   try {
     const describe = f.elements.describe.value.trim();
     const process = f.elements.process.value;
-    const start = build && presetBuild(f.elements.preset.value, { height: f.elements.height.value, process });
+    const chosen = { height: f.elements.height.value, process, gap: f.elements.gap.value };
+    const start = build && presetBuild(f.elements.preset.value, chosen);
     const p = await post('/projects', build ? { name, kind: 'build', design: normalizeBuild(start).build } : { name, kind: 'case', design: newDesign(key) }, 'The project could not be made.');
     // The process chosen is the order's material, so the quote text says it.
-    if (build && PROCESSES[process]) await post('/projects/' + p.id, { order: { material: PROCESSES[process].material } }, 'The material could not be saved.');
+    // And what the preset was made for (the joint test's numbers, the gap), in its notes.
+    if (build && PROCESSES[process]) await post('/projects/' + p.id, { order: { material: PROCESSES[process].material }, notes: presetNotes(f.elements.preset.value, chosen) }, 'The material could not be saved.');
     $('#new-sheet').hidden = true;
     f.reset();
     await loadList();

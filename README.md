@@ -40,7 +40,11 @@ In a browser: `composer build && php -S 127.0.0.1:8191 -t public public/index.ph
   the best for snap joints), resin (SLA: finest detail; ask for a tough resin) or filament (FDM: cheapest). The joints'
   gaps (0.25 mm round each ball for nylon, 0.2 for resin, 0.35 for FDM), walls and spacing follow the process, not the
   size, so they fit at any height; the process becomes the order's material. The gaps are the services' usual
-  tolerances, not tuned on a print. Each joint is a ball on a neck
+  tolerances, not tuned on a print.
+- **Joint test** (a preset): a plate with five sockets at gaps 0.1 mm either side of the usual (or of a gap you give),
+  each engraved with its gap in hundredths of a millimetre, and two balls on handles, at the size of a figure's middle
+  joints for the height you give. Order it with a figure, or before one; the socket that snaps in and holds a pose
+  gives the gap to put in New… (Joint gap) or to ask the assistant for. The project's notes say which number is which. Each joint is a ball on a neck
   on the outer part and a socket with an opening and a flex slot on the inner one; the parts are placed assembled
   (Apart in the view shows them separately; a slicer lays them out). Print the balls and sockets as separate parts.
   Projects made this way save as .xefab files too.
