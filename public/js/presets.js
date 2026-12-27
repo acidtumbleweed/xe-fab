@@ -1,8 +1,9 @@
 // Starting recipes for parts made from shapes (sculpt.js): a game piece, a model kit (an original little robot) and a
 // posable doll. The kit and the doll share one skeleton of ball joints: the part further from the body carries a ball
 // on a neck, the part nearer it a socket (a rounded housing with a hollow for the ball plus a gap, an opening the neck
-// swings in, and a slot so it flexes to snap in). Gaps and walls follow the printer, not the size, so a bigger or
-// smaller figure still fits together; every body starts clear of the joint housing above it.
+// swings in, and a slot so it flexes to snap in). Gaps and walls follow how it's made (the process a print service
+// offers), not the size, so a bigger or smaller figure still fits together; every body starts clear of the joint housing
+// above it. The values are the services' usual tolerances for separate parts that fit together, not tuned on a print.
 
 export const PRESETS = [
   { key: 'piece', name: 'Game piece', note: 'One piece on a round base: a pawn to reshape.', height: [20, 120, 30] },
@@ -10,26 +11,32 @@ export const PRESETS = [
   { key: 'doll', name: 'Posable doll', note: 'A doll in 13 parts on ball joints, like an artist\'s mannequin.', height: [90, 300, 140] },
 ];
 
-export const PRINTERS = { fdm: 'Filament (FDM)', resin: 'Resin (SLA)' };
+// How a print service can make it: the order's material (order-form.js MATERIALS) and a line for the New sheet.
+export const PROCESSES = {
+  nylon: { name: 'Nylon (MJF or SLS)', material: 'Nylon PA12 (MJF/SLS)', note: 'tough and a little springy: the best for joints that snap together and get moved a lot' },
+  resin: { name: 'Resin (SLA)', material: 'Resin (SLA)', note: 'the finest detail; ask for a tough resin, as standard resin can crack when a socket flexes' },
+  fdm: { name: 'Filament (FDM)', material: 'PLA', note: 'the cheapest; layer lines show and small parts are weaker' },
+};
 
 const r2 = (n) => Math.round(n * 100) / 100;
 const P = (v) => v.map(r2);
 
-// What a printer needs: the gap round a ball, the housing's wall, the space between parts, the least ball and neck.
-function fitFor(printer) {
-  return printer === 'resin'
-    ? { gap: 0.15, wall: 1.2, clear: 0.5, ball: 1.6, neck: 0.75, slot: 0.5 }
-    : { gap: 0.3, wall: 1.6, clear: 0.8, ball: 2.2, neck: 1.0, slot: 0.8 };
-}
+// What a process needs: the gap round a ball, the housing's wall, the space between parts, the least ball and neck, the
+// flex slot's width.
+const FITS = {
+  nylon: { gap: 0.25, wall: 1.2, clear: 0.6, ball: 2, neck: 1, slot: 0.6 },
+  resin: { gap: 0.2, wall: 1.2, clear: 0.5, ball: 1.6, neck: 0.8, slot: 0.5 },
+  fdm: { gap: 0.35, wall: 1.6, clear: 0.8, ball: 2.2, neck: 1, slot: 0.8 },
+};
 
 // → a recipe, or null for an unknown preset. height: the whole figure's (or piece's) in mm.
-export function presetBuild(key, { height, printer = 'fdm' } = {}) {
+export function presetBuild(key, { height, process = 'nylon' } = {}) {
   const preset = PRESETS.find((p) => p.key === key);
   if (!preset) return null;
   const [lo, hi, dflt] = preset.height;
   const h = Math.min(hi, Math.max(lo, Number(height) || dflt));
   if (key === 'piece') return piece(h);
-  return figure(key, h, fitFor(printer), printer);
+  return figure(key, h, FITS[process] || FITS.nylon);
 }
 
 function piece(h) {
@@ -58,7 +65,7 @@ function skeleton(kit) {
   };
 }
 
-function figure(key, height, fit, printer) {
+function figure(key, height, fit) {
   const kit = key === 'kit';
   const s = height / 122;
   const sk = skeleton(kit);

@@ -522,20 +522,20 @@ test('builds: the mesh lies on the shapes, wide blends included (skipped shapes 
   assert.ok(worst < 0.15, 'every point on the surface: ' + worst);
 });
 
-test('builds: the presets fit together at any height, on either printer', () => {
+test('builds: the presets fit together at any height, for each process', () => {
   assert.deepEqual(PRESETS.map((p) => p.key), ['piece', 'kit', 'doll']);
-  for (const [key, height, printer] of [['piece', 30, 'fdm'], ['kit', 80, 'fdm'], ['kit', 160, 'resin'], ['doll', 90, 'resin'], ['doll', 220, 'fdm']]) {
-    const { build, problems } = normalizeBuild(presetBuild(key, { height, printer }));
+  for (const [key, height, process] of [['piece', 30, 'nylon'], ['kit', 80, 'fdm'], ['kit', 120, 'nylon'], ['kit', 160, 'resin'], ['doll', 90, 'resin'], ['doll', 140, 'nylon'], ['doll', 220, 'fdm']]) {
+    const { build, problems } = normalizeBuild(presetBuild(key, { height, process }));
     assert.deepEqual(problems, [], key);
     const made = makeBuild(build, 'preview');
-    assert.deepEqual(made.notes, [], `${key} ${height} ${printer}`);
+    assert.deepEqual(made.notes, [], `${key} ${height} ${process}`);
     for (const p of made.parts) assert.equal(openEdgesIn(p.positions), 0, `${key}: ${p.name} is closed`);
     const all = meshBounds(concatAll(made.parts.map((p) => p.positions)));
     assert.ok(Math.abs(all.max[2] - all.min[2] - height) < height * 0.05, `${key} is ${height} mm tall: ${all.max[2] - all.min[2]}`);
     if (key !== 'piece') {
       assert.equal(made.parts.length, 13);
       const torso = build.parts.find((p) => p.name === 'Torso').shapes;
-      const gap = printer === 'resin' ? 0.15 : 0.3;
+      const gap = { nylon: 0.25, resin: 0.2, fdm: 0.35 }[process];
       const ball = build.parts.find((p) => p.name === 'Left thigh').shapes.find((n) => n.name === 'Left hip ball');
       const socket = build.parts.find((p) => p.name === 'Hips').shapes.find((n) => n.name === 'Left hip socket');
       assert.ok(Math.abs(socket.r - ball.r - gap) < 0.011 && socket.at.join() === ball.at.join(), 'the ball sits in its socket with the gap');

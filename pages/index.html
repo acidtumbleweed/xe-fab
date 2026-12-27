@@ -90,8 +90,9 @@
             <fieldset class="boards" id="preset-choices" hidden><legend>Start from</legend></fieldset>
             <div class="row" id="preset-sizes" hidden>
                 <label class="field">Height (mm) <input class="input" name="height" type="number" min="20" max="300" step="1"></label>
-                <label class="field">Printed with <select class="select" name="printer"><option value="fdm">Filament (FDM)</option><option value="resin">Resin (SLA)</option></select></label>
+                <label class="field">Made by the service in <select class="select" name="process"></select></label>
             </div>
+            <p class="muted small" id="process-note" hidden></p>
             <label class="field" id="describe-field" hidden>Describe it for the assistant (optional)
                 <textarea class="input" name="describe" rows="3" maxlength="4000" placeholder="An outdoor weather station with a temperature sensor poking out, mounted on a fence post. Rugged look, vents, my initials on the lid."></textarea>
             </label>

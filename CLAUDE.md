@@ -66,7 +66,8 @@ build/ by `composer build`), plain ES modules in public/js (no build step, no pa
   the error to the surface (a rim on the doll): makeBuild folds with `far` + the part's `widest` blend, and an add is
   skipped only beyond its blend's reach. `presets.js`: piece, kit, doll; the kit and doll share
   `skeleton()` and `figure()` (ball on the outer part, housing/socket/opening/slot on the inner; gaps and walls by
-  printer, absolute; bodies start clear of the housing above; pairs kept apart at the middle). Tests make every preset
+  process (`FITS`: nylon, resin, fdm; `PROCESSES` names them and sets the order's material: the person orders from print
+  services and can't test-print), absolute; bodies start clear of the housing above; pairs kept apart at the middle). Tests make every preset
   at several heights and printers and expect no notes.
 - **Weapons**: `Assistant::WEAPONS` goes into every system prompt (cases, builds, models). Keep it whole: no weapons,
   parts, accessories or replicas; figures and model vehicles only with weapons moulded on, simplified, non-working and

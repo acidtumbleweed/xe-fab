@@ -19,7 +19,7 @@ import { partsPanel } from './parts-panel.js';
 import { loadImage, sectionTile, sheet } from './pictures.js';
 import { STATUSES, orderForm } from './order-form.js';
 import { recipePanel } from './recipe-panel.js';
-import { PRESETS, presetBuild } from './presets.js';
+import { PRESETS, PROCESSES, presetBuild } from './presets.js';
 import { makeBuildAsync, normalizeBuild } from './sculpt.js';
 import { Viewer, smoothNormals } from './viewer.js';
 
@@ -599,11 +599,15 @@ function newKind() {
         el('input', { type: 'radio', name: 'preset', value: p.key, checked: i === 0, onchange: presetSize }),
         el('span', {}, el('strong', {}, p.name), el('span', { class: 'muted small' }, ' ' + p.note))));
     }
+    const proc = f.elements.process;
+    for (const [key, p] of Object.entries(PROCESSES)) proc.append(el('option', { value: key }, p.name));
+    proc.addEventListener('change', processNote);
     presetSize();
   }
   $('#board-choices').hidden = build;
   box.hidden = !build;
   $('#preset-sizes').hidden = !build;
+  processNote();
   $('#new-title').textContent = build ? 'New part made from shapes' : 'New case';
   f.elements.name.placeholder = build ? 'Knight for the chess set' : 'Weather station';
   f.elements.describe.placeholder = build
@@ -612,10 +616,18 @@ function newKind() {
 }
 for (const r of $$('#new-form input[name=kind]')) r.addEventListener('change', newKind);
 
+// What the chosen process is good for, and what its gaps are, under the choice (the joints only matter for figures).
+function processNote() {
+  const f = $('#new-form'), p = PROCESSES[f.elements.process.value], note = $('#process-note');
+  note.hidden = f.elements.kind.value !== 'build' || !p || f.elements.preset.value === 'piece';
+  if (p) note.textContent = `${p.name}: ${p.note}. The joints' gaps are made for it.`;
+}
+
 // A preset's usual height, and the heights it can be made at.
 function presetSize() {
   const f = $('#new-form'), p = PRESETS.find((x) => x.key === f.elements.preset.value) || PRESETS[0];
   Object.assign(f.elements.height, { min: p.height[0], max: p.height[1], value: p.height[2] });
+  processNote();
 }
 
 $('#new-case').addEventListener('click', openNewSheet);
@@ -629,8 +641,11 @@ $('#new-form').addEventListener('submit', async (e) => {
   const name = f.elements.name.value.trim() || (build ? PRESETS.find((x) => x.key === f.elements.preset.value)?.name || 'New part' : `${BOARDS[key].name} case`);
   try {
     const describe = f.elements.describe.value.trim();
-    const start = build && presetBuild(f.elements.preset.value, { height: f.elements.height.value, printer: f.elements.printer.value });
+    const process = f.elements.process.value;
+    const start = build && presetBuild(f.elements.preset.value, { height: f.elements.height.value, process });
     const p = await post('/projects', build ? { name, kind: 'build', design: normalizeBuild(start).build } : { name, kind: 'case', design: newDesign(key) }, 'The project could not be made.');
+    // The process chosen is the order's material, so the quote text says it.
+    if (build && PROCESSES[process]) await post('/projects/' + p.id, { order: { material: PROCESSES[process].material } }, 'The material could not be saved.');
     $('#new-sheet').hidden = true;
     f.reset();
     await loadList();
