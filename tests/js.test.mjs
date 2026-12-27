@@ -1,9 +1,11 @@
 // xe-fab's browser code, run in Node: node tests/js.test.mjs
 import assert from 'node:assert/strict';
 import { BOARDS } from '../public/js/boards.js';
-import { box, cylinder } from '../public/js/csg.js';
+import { readFileSync } from 'node:fs';
+import { box, cylinder, fromTriangles } from '../public/js/csg.js';
 import { FACES, newDesign, normalize, measure } from '../public/js/design.js';
 import { markSolids } from '../public/js/marks.js';
+import { FACINGS as FACINGS_ALL, applyEdits, editSolid, flats, normalizeEdits, section } from '../public/js/model-edits.js';
 import { build, lidForPrinting } from '../public/js/enclosure.js';
 import { indexMesh, meshBounds, meshVolume, readStl, write3mf, writeStl, crc32, zip } from '../public/js/files.js';
 import { readModel, splitBodies } from '../public/js/import.js';
@@ -202,7 +204,6 @@ test('zip: every model file inside, named after its file; other files skipped', 
 });
 
 test('STEP: read through OpenCASCADE, in millimetres, with its colour', async () => {
-  const { readFileSync } = await import('node:fs');
   const m = await readModel('cube.stp', new Uint8Array(readFileSync(new URL('./fixtures/cube.stp', import.meta.url))));
   assert.equal(m.format, 'step');
   assert.equal(m.parts.length, 1);
@@ -258,6 +259,89 @@ test('marks: text reads left to right on every face, seen from outside', () => {
     const left = { top: cx < 0, front: cx < 0, back: cx > 0, bottom: cx > 0, left: cy > 0, right: cy < 0 }[face];
     assert.ok(left, face);
   }
+});
+
+test('model edits: normalize keeps them buildable', () => {
+  const { edits, problems } = normalizeEdits([
+    { name: 'Hole', op: 'cut', shape: 'circle', at: [0, 0, 0], facing: '-z', width: 6.6, depth: 8 },
+    { op: 'cut', go: 'out', shape: 'blob', at: [1, 2, 3], facing: 'up', part: 7, depth: 9999 },
+    { op: 'add', shape: 'text', text: 'hi ~', at: [0, 0, 10], facing: '+z' },
+    { op: 'add', at: [0, 0] },
+    { op: 'cut', shape: 'polygon', points: [[0, 0], [1, 1]], at: [0, 0, 0], off: true },
+  ], 2);
+  assert.equal(edits.length, 4, 'one without a proper "at" is left out');
+  assert.deepEqual([edits[1].shape, edits[1].facing, edits[1].part, edits[1].go, edits[1].depth], ['rect', '+z', 0, 'in', 500]);
+  assert.equal(edits[2].text, 'HI');
+  assert.equal(edits[2].go, 'out', 'an add goes out unless told in');
+  assert.equal(edits[3].shape, 'rect', 'a polygon without 3 points is a rectangle');
+  assert.equal(edits[3].off, true);
+  assert.ok(problems.length >= 6);
+});
+
+test('model edits: fill, boss, nut trap, hole and text on a STEP part stay closed', async () => {
+  const read = await readModel('cube.stp', new Uint8Array(readFileSync(new URL('./fixtures/cube.stp', import.meta.url))));
+  const pos = read.parts[0].positions, b = meshBounds(pos);
+  const [cx, cy] = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2], top = b.max[2], bottom = b.min[2];
+  const size = b.max[0] - b.min[0];
+  const before = meshVolume(pos);
+  const { edits } = normalizeEdits([
+    { name: 'Pocket', op: 'cut', shape: 'hex', at: [cx, cy, bottom], facing: '-z', width: size / 3, height: size / 3 * 0.866, depth: size / 4 },
+    { name: 'Hole', op: 'cut', shape: 'circle', at: [cx, cy, bottom], facing: '-z', width: size / 8, depth: size * 2 },
+    { name: 'Boss', op: 'add', shape: 'circle', at: [cx, cy, top], facing: '+z', width: size / 2, depth: size / 5 },
+    { name: 'Name', op: 'cut', shape: 'text', text: 'XE', at: [cx, b.min[1], (top + bottom) / 2], facing: '-y', height: size / 5, depth: 0.4 },
+    { name: 'Fill', op: 'add', go: 'in', shape: 'rect', at: [cx, cy, bottom], facing: '-z', width: size / 10, height: size / 10, depth: 1 },
+  ], 1);
+  const r = applyEdits(pos, edits);
+  assert.deepEqual(r.notes, [], r.notes.join(' '));
+  assert.equal(openEdges(r.positions), 0);
+  const boss = Math.PI * (size / 4) ** 2 * (size / 5);
+  assert.ok(meshVolume(r.positions) > before && Math.abs(meshVolume(r.positions) - before) < boss, 'a boss added, smaller holes cut');
+  assert.ok(meshBounds(r.positions).max[2] > top + size / 5 - 0.01, 'the boss stands on the top');
+  // An edit off, or one that misses, changes nothing (and says so).
+  assert.equal(applyEdits(pos, [{ ...edits[2], off: true }]).changed, false);
+  assert.match(applyEdits(pos, normalizeEdits([{ op: 'cut', at: [b.max[0] + 50, 0, 0] }]).edits).notes[0], /doesn't cut into/);
+});
+
+test('model edits: every facing pushes in and out the right way', () => {
+  const cube = box(-10, -10, -10, 10, 10, 10), pos = cube.watertight();
+  const n = { '+x': [1, 0, 0], '-x': [-1, 0, 0], '+y': [0, 1, 0], '-y': [0, -1, 0], '+z': [0, 0, 1], '-z': [0, 0, -1] };
+  for (const facing of FACINGS_ALL) {
+    const at = n[facing].map((c) => c * 10);
+    const { edits } = normalizeEdits([{ op: 'add', shape: 'rect', at, facing, width: 4, height: 2, depth: 3 }]);
+    const s = editSolid(edits[0]).bounds();
+    const k = n[facing].findIndex((c) => c), out = n[facing][k] * 13;
+    assert.ok(Math.abs((n[facing][k] > 0 ? s.max[k] : s.min[k]) - out) < 1e-6, facing + ' boss reaches 3 out');
+    const cut = editSolid(normalizeEdits([{ op: 'cut', shape: 'rect', at, facing, width: 4, height: 2, depth: 3 }]).edits[0]).bounds();
+    assert.ok(Math.abs((n[facing][k] > 0 ? cut.min[k] : cut.max[k]) - n[facing][k] * 7) < 1e-6, facing + ' cut goes 3 in');
+    // Width runs along u: across the face, never along its normal.
+    const span = [0, 1, 2].map((a) => s.max[a] - s.min[a]);
+    assert.ok(span.some((v, a) => a !== k && Math.abs(v - 4) < 1e-6) && span.some((v, a) => a !== k && Math.abs(v - 2) < 1e-6), facing + ' 4 x 2 on the face');
+  }
+  // Text on the front reads left to right seen from the front: its first letter at -x.
+  const t = normalizeEdits([{ op: 'cut', shape: 'text', text: 'L', at: [0, -10, 0], facing: '-y', height: 6 }]).edits[0];
+  const l = editSolid(t).bounds();
+  assert.ok(applyEdits(pos, [t]).changed && l.max[2] > 0 && l.min[0] < 0);
+});
+
+test('model edits: the local boolean matches the classic one, without splitting faces far away', () => {
+  const big = fromTriangles(box(-20, -20, 0, 20, 20, 10).subtract(cylinder(10, 10, 4, -1, 11, 40)).watertight());
+  const tool = box(-5, -5, 8, 5, 5, 12);
+  for (const [local, classic] of [[big.subtractLocal(tool), big.subtract(tool)], [big.unionLocal(tool), big.union(tool)]]) {
+    assert.ok(Math.abs(local.volume() - classic.volume()) < 1e-6);
+    assert.equal(local.openEdges(), 0);
+    assert.ok(local.polygons.length <= classic.polygons.length);
+  }
+});
+
+test('model edits: flat surfaces and sections say where the part is', () => {
+  const pos = box(-10, -5, 0, 10, 5, 4).subtract(box(-2, -2, 3, 2, 2, 5)).watertight();
+  const f = flats(pos);
+  const bottom = f.find((x) => x.facing === '-z');
+  assert.deepEqual([bottom.at, bottom.area], [0, 200]);
+  assert.ok(f.some((x) => x.facing === '+z' && x.at === 3), 'the pocket floor');
+  const segs = section(pos, 'x', 0);
+  const ys = segs.flatMap((s) => [s[0], s[2]]), zs = segs.flatMap((s) => [s[1], s[3]]);
+  assert.deepEqual([Math.min(...ys), Math.max(...ys), Math.min(...zs), Math.max(...zs)], [-5, 5, 0, 4]);
 });
 
 for (const run of pending) await run();

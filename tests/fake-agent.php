@@ -3,7 +3,7 @@
 //
 //   export XDG_RUNTIME_DIR=$(mktemp -d); mkdir -p $XDG_RUNTIME_DIR/phpxe-desktop/services
 //   php -S 127.0.0.1:8199 tests/fake-agent.php &
-//   echo '{"id":"com.acidtumbleweed.xeagent","url":"http://127.0.0.1:8199","secret":"fake-secret","pid":'$!'}' \
+//   echo '{"id":"com.acidtumbleweed.xeagent","name":"xe-agent","url":"http://127.0.0.1:8199","secret":"fake-secret","paths":["/v1/"],"pid":'$!'}' \
 //     > $XDG_RUNTIME_DIR/phpxe-desktop/services/com.acidtumbleweed.xeagent.json
 //   chmod 600 $XDG_RUNTIME_DIR/phpxe-desktop/services/*.json
 //   php -S 127.0.0.1:8191 -t public public/index.php     (in the same shell, so it sees XDG_RUNTIME_DIR)
@@ -32,6 +32,19 @@ if ($body['task'] === 'ideas') {
     ['title' => 'Retro radio', 'pitch' => 'Round speaker grille and raised badge.', 'prompt' => 'Round hole grille, raised badge on the front.'],
   ]) . "\n```"); return;
 }
+if ($body['task'] === 'edit') {
+  // A model: first it asks to see sections, then it moves the stand-in camera case's tripod nut to the bottom.
+  if (!str_contains($text, 'sections you asked for')) {
+    $reply("I'll check the back wall and the floor before cutting.\n```json\n{\"sections\": [{\"axis\": \"x\", \"at\": 0}, {\"axis\": \"z\", \"at\": 30}]}\n```"); return;
+  }
+  $reply("The nut pocket is in a boss on the back wall, so:\n\n- **Filled** the old pocket and its hole flush with the back.\n- **Added** a boss inside the floor and cut a 1/4\"-20 nut trap and screw hole from below.\n\nCheck the nut is 11.1 mm across the flats.\n```json\n" . json_encode(['edits' => [
+    ['name' => 'Fill old nut pocket', 'part' => 0, 'op' => 'add', 'go' => 'in', 'shape' => 'circle', 'at' => [0, 19.5, 30], 'facing' => '+y', 'width' => 14, 'height' => 14, 'depth' => 6.5],
+    ['name' => 'Floor boss', 'part' => 0, 'op' => 'add', 'shape' => 'circle', 'at' => [0, 0, 2], 'facing' => '+z', 'width' => 20, 'height' => 20, 'depth' => 6],
+    ['name' => 'Tripod nut trap', 'part' => 0, 'op' => 'cut', 'shape' => 'hex', 'at' => [0, 0, 0], 'facing' => '-z', 'width' => 12.8, 'height' => 11.1, 'depth' => 6],
+    ['name' => 'Tripod screw hole', 'part' => 0, 'op' => 'cut', 'shape' => 'circle', 'at' => [0, 0, 0], 'facing' => '-z', 'width' => 6.6, 'height' => 6.6, 'depth' => 8],
+  ]]) . "\n```"); return;
+}
+if ($body['task'] === 'review' && str_contains($body['system'], 'checking your own edits')) { $reply('GOOD'); return; }
 if ($body['task'] === 'review') {
   $n = count(array_filter(file($log), fn($l) => str_contains($l, '"task":"review"')));
   if ($n >= 2) { $reply('GOOD'); return; }

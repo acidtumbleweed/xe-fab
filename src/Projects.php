@@ -58,6 +58,7 @@ final class Projects
             'design' => $kind === 'case' ? self::Design($in['design'] ?? null) : null,
             'model' => null,
             'parts' => [],
+            'edits' => [],
             'created' => $now,
             'updated' => $now,
         ];
@@ -83,6 +84,12 @@ final class Projects
             $p['order'] = self::Order($in['order'] + $p['order']);
         if (isset($in['parts']) && is_array($in['parts']))
             $p['parts'] = self::Parts($in['parts']);
+        if (array_key_exists('edits', $in))
+        {
+            if ($p['kind'] !== 'model')
+                throw new \InvalidArgumentException('Only a model has edits.');
+            $p['edits'] = self::Edits($in['edits']);
+        }
         if (array_key_exists('design', $in))
         {
             if ($p['kind'] !== 'case')
@@ -105,6 +112,7 @@ final class Projects
             copy($from, self::ModelFile($copy['id'], $p['model']['format'] ?? 'stl'));
             $copy['model'] = $p['model'];
             $copy['parts'] = $p['parts'] ?? [];
+            $copy['edits'] = $p['edits'] ?? [];
         }
         self::Write($copy);
         return $copy;
@@ -142,6 +150,7 @@ final class Projects
                 @unlink(self::ModelFile($id, $other));
         $p['model'] = ['file' => Storage::Name(basename($name)), 'bytes' => strlen($bytes), 'format' => $format];
         $p['parts'] = [];
+        $p['edits'] = []; // they were made for the old file's coordinates
         $p['updated'] = gmdate('Y-m-d\TH:i:s\Z');
         self::Write($p);
         return $p;
@@ -152,6 +161,21 @@ final class Projects
         if (!self::IsId($id) || !in_array($format, Files::MODELS, true))
             throw new NotFound('No such project.');
         return Storage::Folder('models') . '/' . $id . '.' . $format;
+    }
+
+    // A model's edits (model-edits.js checks each one; here only their kind and size): a list of up to 60 objects.
+    private static function Edits(mixed $in): array
+    {
+        if (!is_array($in) || !array_is_list($in))
+            throw new \InvalidArgumentException('The edits must be a list.');
+        if (count($in) > 60)
+            throw new \InvalidArgumentException('60 edits at most.');
+        foreach ($in as $e)
+            if (!is_array($e) || array_is_list($e) && $e !== [])
+                throw new \InvalidArgumentException('Each edit is an object.');
+        if (strlen(json_encode($in)) > 200000)
+            throw new \InvalidArgumentException('The edits are too big.');
+        return $in;
     }
 
     // What the page keeps about each part of a model, by its place in the file: [{name?, color?, hidden?}].

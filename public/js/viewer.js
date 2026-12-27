@@ -113,7 +113,8 @@ export class Viewer {
     this.draw();
   }
 
-  fov() { return (40 * Math.PI) / 180; }
+  // Field of view; narrow (nearly orthographic) for the pictures the assistant measures from.
+  fov() { return ((this.fovDegrees || 40) * Math.PI) / 180; }
 
   // A grid on z = 0 of 10 mm squares, big enough for `size` mm.
   setGrid(size) {
@@ -236,7 +237,7 @@ export class Viewer {
 
   // Named views: iso, top, front, right.
   look(kind) {
-    const views = { iso: [-0.6, 0.55], top: [0, 1.5], front: [0, 0.05], right: [Math.PI / 2, 0.05] };
+    const views = { iso: [-0.6, 0.55], top: [0, 1.5], front: [0, 0.05], right: [Math.PI / 2, 0.05], back: [Math.PI, 0.05], left: [-Math.PI / 2, 0.05], bottom: [0, -1.5] };
     const [yaw, pitch] = views[kind] || views.iso;
     this.camera.yaw = yaw;
     this.camera.pitch = pitch;

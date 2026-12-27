@@ -168,8 +168,13 @@ test('the assistant: the design or ideas in a reply come out of its json block',
     $cut = XeFab\Assistant::Reply(['text' => "Here it is.\n```json\n{\"format\": 2, \"case\": {", 'stop' => 'max_tokens'], true, 'chat');
     same('Here it is.', $cut['text']);
     same(true, str_contains($cut['note'], 'cut short'));
-    // A model project's answers are prose only: a json block there is just text.
-    same(false, isset(XeFab\Assistant::Reply(['text' => "```json\n{\"a\": 1}\n```"], false, 'chat')['design']));
+    // For a model, a block holds edits or sections to look at; anything else changes nothing.
+    $e = XeFab\Assistant::Reply(['text' => "Moved it.\n```json\n{\"edits\": [{\"op\": \"cut\", \"at\": [0, 0, 0]}]}\n```"], false, 'chat');
+    same([false, 1, 'Moved it.'], [isset($e['design']), count($e['edits']), $e['text']]);
+    $look = XeFab\Assistant::Reply(['text' => "Let me look.\n```json\n{\"sections\": [{\"axis\": \"x\", \"at\": \"2.5\"}, {\"axis\": \"w\", \"at\": 1}]}\n```"], false, 'chat');
+    same([['axis' => 'x', 'at' => 2.5]], $look['sections']);
+    $other = XeFab\Assistant::Reply(['text' => "```json\n{\"a\": 1}\n```"], false, 'chat');
+    same([false, false, true], [isset($other['design']), isset($other['edits']), str_contains($other['note'], 'nothing changed')]);
     same(true, XeFab\Assistant::Reply(['text' => '', 'stop' => 'refusal'], true, 'chat')['error']);
 });
 
@@ -197,6 +202,20 @@ test('the assistant: without xe-agent the requests say so (503), and nothing is 
     $p = Projects::Create(['name' => 'Alone', 'kind' => 'case', 'design' => ['format' => 2]]);
     refused(fn() => XeFab\Assistant::Say($status, $p['id'], 'Make it pretty', [], []), 'isn\'t running', XeFab\AgentUnavailable::class);
     same([], XeFab\Chats::Messages($p['id']));
+});
+
+test('a model keeps its edits (a list of objects); a case has none; a new file clears them', function () {
+    $p = Projects::Create(['name' => 'Cam', 'kind' => 'model']);
+    $edit = ['name' => 'Hole', 'op' => 'cut', 'at' => [0, 0, 0]];
+    same([$edit], Projects::Update($p['id'], ['edits' => [$edit]])['edits']);
+    same([], Projects::Duplicate($p['id'])['edits'], 'a copy without the model file has nothing to edit');
+    refused(fn() => Projects::Update($p['id'], ['edits' => ['a' => 1]]), 'must be a list');
+    refused(fn() => Projects::Update($p['id'], ['edits' => [[1, 2]]]), 'is an object');
+    refused(fn() => Projects::Update($p['id'], ['edits' => array_fill(0, 61, $edit)]), '60 edits');
+    $case = Projects::Create(['name' => 'Box', 'kind' => 'case', 'design' => ['format' => 2]]);
+    refused(fn() => Projects::Update($case['id'], ['edits' => []]), 'Only a model');
+    $stl = str_repeat("\0", 80) . pack('V', 1) . str_repeat("\0", 50);
+    same([], Projects::SaveModel($p['id'], $stl, 'cam.stl')['edits']);
 });
 
 exec('rm -rf ' . escapeshellarg($data));

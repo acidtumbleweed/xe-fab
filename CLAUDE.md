@@ -1,6 +1,6 @@
 # xe-fab: notes for Claude
 
-A phpxe-desktop app for parts to have made (it designs cases for boards so far; any STL can be viewed, exported and tracked) (README.md has the map). PHP 8.2+, phpxe templates (pages/, components/ →
+A phpxe-desktop app for parts to have made (it designs cases for boards; models made elsewhere are viewed, changed, exported and tracked) (README.md has the map). PHP 8.2+, phpxe templates (pages/, components/ →
 build/ by `composer build`), plain ES modules in public/js (no build step, no packages), one JSON file per project.
 
 - **Design** = plain JSON (`design.js`, format 2): `{format, board: {key, name, width, depth, thickness, tall, holes[],
@@ -30,17 +30,27 @@ build/ by `composer build`), plain ES modules in public/js (no build step, no pa
   direct in Node). The file is kept as it came (`models/<id>.<format>`); the person's part edits are the project's
   `parts` ([{name?, color?, hidden?}] by index, `Projects::Parts`), reset when the file changes. `parts-panel.js` = the
   Parts tab; main.js draws a model as `part:<i>` meshes.
+- **Model edits** (`model-edits.js`): {op add|cut, shape (marks' outlines), at [x,y,z] in the FILE's coordinates,
+  facing ±x/±y/±z (outward side; u/v frames as marks' placer), go in|out, depth, repeat, off?}; `normalizeEdits` is the
+  checker, `applyEdits` makes them in order with `subtractLocal`/`unionLocal` (csg.js: faces away from the tool pass
+  through untouched; plain BSP ops split a dense mesh's every face and leave slivers), rebuilding with micron nudges
+  when not closed. Run in `edits-worker.js` (module worker; falls back to the page). main.js: part.orig (file) → raw
+  (edited) → shown (+ model.offset); exports use raw. Kept as the project's `edits` (cleared with a new file).
+  `edits-panel.js` lists them under the parts. `flats()` and `section()` feed the assistant; `pictures.js` draws
+  sections with rulers and sheets of views.
 - **Server** (`src/App.php`, API list at its top): projects (`Projects.php`, temp file + rename, ids 16 hex), model
   files in `models/`. Paths on disk only from dialogs answered in PHP (`Files::Save/Open`) or the install's openUrl
   (`/open?path=` → the page → POST /files/import), and only .xefab and the model kinds (`Files::MODELS`), checked by content. Data folder =
   phpxe-desktop's, else storage/, `XEFAB_DATA` overrides. No mbstring.
 - Text from projects goes in with textContent (`dom.js` `el()`).
 - **Assistant** (xe-agent): `src/XeAgent.php` copied from xe-agent's client (only its comment line added), `AgentStatus`
-  (tasks design/ideas/review/advise; `AgentUnavailable` = 503), `Assistant` (prompts: `FORMAT`, `MAKING`, per mode; the
+  (tasks design/ideas/edit/review; `AgentUnavailable` = 503), `Assistant` (prompts: `FORMAT`, `MAKING`, per mode; the
   project context goes in the LAST user turn, for review in its own turn with the renders; a reply's last ```json block
-  = design or ideas), `Chats` (chats/<id>.json + pictures, checked by magic bytes; deleted with the project). Page:
+  = design, ideas, edits or sections), `Chats` (chats/<id>.json + pictures, checked by magic bytes; deleted with the project). Page:
   `assistant.js` (pictures shrunk to 1568 px JPEG, apply via host → normalize, Undo, review loop with `renders()` in
   main.js: four views in one JPEG). Test without xe-agent: `tests/fake-agent.php` (how to start it at its top; advert in
-  `$XDG_RUNTIME_DIR/phpxe-desktop/services/com.acidtumbleweed.xeagent.json`, `X-Phpxe-Secret`).
+  `$XDG_RUNTIME_DIR/phpxe-desktop/services/com.acidtumbleweed.xeagent.json` with "paths": ["/v1/"], `X-Phpxe-Secret`).
+  Models: task `edit` with `SYSTEM_MODEL` + `EDITS`; replies carry {"edits"} or {"sections"} (assistant.js draws and
+  sends those back as a `look` message, 3 rounds at most). The page's views go with each request (`views`, not kept).
 - Tests (keep green): `php tests/run.php` and `node tests/js.test.mjs`. Browser: the README's php -S line + Playwright
   with `--use-gl=swiftshader --enable-unsafe-swiftshader`.

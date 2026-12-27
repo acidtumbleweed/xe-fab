@@ -157,6 +157,11 @@ export class Solid {
     return new Solid(a.allPolygons());
   }
 
+  // The same for a big solid (an imported mesh) and a small tool: only the faces near the tool are cut, the rest kept
+  // as they are. The plain operations split every face by the tool's planes, which leaves slivers on a dense mesh.
+  subtractLocal(other) { return local(this, other, true); }
+  unionLocal(other) { return local(this, other, false); }
+
   translate(x, y, z) {
     const d = new Vec(x, y, z);
     return this.map((v) => v.plus(d));
@@ -303,6 +308,36 @@ export class Solid {
 // ---- Primitives --------------------------------------------------------------------------------------------------
 
 // An axis-aligned box from corner (x0, y0, z0) to (x1, y1, z1).
+// The classic operations (union, subtract above), with the faces of `a` that can't reach `b` set aside first. `b` is
+// still clipped by all of `a`, so what's inside or outside is decided as before.
+function local(a, b, cut) {
+  if (!a.polygons.length) return cut ? a : b;
+  if (!b.polygons.length) return a;
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity], M = 1e-3;
+  for (const p of b.polygons) for (const v of p.vertices) {
+    lo[0] = Math.min(lo[0], v.x); lo[1] = Math.min(lo[1], v.y); lo[2] = Math.min(lo[2], v.z);
+    hi[0] = Math.max(hi[0], v.x); hi[1] = Math.max(hi[1], v.y); hi[2] = Math.max(hi[2], v.z);
+  }
+  const near = [], far = [];
+  for (const p of a.polygons) {
+    let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+    for (const v of p.vertices) { x0 = Math.min(x0, v.x); y0 = Math.min(y0, v.y); z0 = Math.min(z0, v.z); x1 = Math.max(x1, v.x); y1 = Math.max(y1, v.y); z1 = Math.max(z1, v.z); }
+    const touches = x1 >= lo[0] - M && x0 <= hi[0] + M && y1 >= lo[1] - M && y0 <= hi[1] + M && z1 >= lo[2] - M && z0 <= hi[2] + M;
+    (touches ? near : far).push(p);
+  }
+  const A = new Node(a.polygons), B = new Node(b.polygons);
+  if (cut) {
+    // As subtract(): a inverted and clipped by b, b clipped by inverted a (twice, for faces that coincide), all flipped.
+    const kept = B.clipPolygons(near.map((p) => p.flipped())).map((p) => p.flipped());
+    A.invert();
+    B.clipTo(A); B.invert(); B.clipTo(A); B.invert();
+    return new Solid([...far, ...kept, ...B.allPolygons().map((p) => p.flipped())]);
+  }
+  const kept = B.clipPolygons(near);
+  B.clipTo(A); B.invert(); B.clipTo(A); B.invert();
+  return new Solid([...far, ...kept, ...B.allPolygons()]);
+}
+
 export function box(x0, y0, z0, x1, y1, z1) {
   const c = (x, y, z) => new Vec(x ? x1 : x0, y ? y1 : y0, z ? z1 : z0);
   const faces = [

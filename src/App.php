@@ -12,7 +12,7 @@ use Phpxe\Desktop\Desktop;
  *   GET    /projects                         the library (without designs)
  *   POST   /projects                         {name, kind: case|model, design?} → the project
  *   GET    /projects/<id>                    one project, with its design
- *   POST   /projects/<id>                    {name?, status?, notes?, order?, design?, parts?} → the project
+ *   POST   /projects/<id>                    {name?, status?, notes?, order?, design?, parts?, edits?} → the project
  *   DELETE /projects/<id>
  *   POST   /projects/<id>/duplicate          → the copy
  *   GET    /projects/<id>/model              a model project's file, as it came (STL, 3MF, OBJ, STEP or zip)
@@ -26,9 +26,10 @@ use Phpxe\Desktop\Desktop;
  *   GET    /agent                            {state: on | pending | off, label, vision}
  *   POST   /agent/connect                    says hello to xe-agent again → the same
  *   GET    /projects/<id>/chat               the conversation: [messages]
- *   POST   /projects/<id>/chat               {text, images: [data: URLs], design, problems, boards, parts, mode: chat | ideas}
+ *   POST   /projects/<id>/chat               {text, images: [data: URLs], views: [data: URLs, not kept], mode: chat | ideas | look,
+ *                                              a case's design, problems, boards; a model's parts (bounds, flats), edits}
  *                                             → {mine, reply} (reply.design = a design to check and apply; reply.ideas)
- *   POST   /projects/<id>/chat/review        {render: data: URL, design, problems, boards} → the reply (good, or a design)
+ *   POST   /projects/<id>/chat/review        {renders: [data: URLs], and the same context} → the reply (good, design or edits)
  *   DELETE /projects/<id>/chat               forgets it
  *   GET    /projects/<id>/chat/<file>        a picture from the conversation
  *
@@ -74,7 +75,7 @@ final class App
         {
             self::Json(function () use ($agent, $m) {
                 $b = self::Body();
-                return Assistant::Review($agent, $m[1], (string)($b['render'] ?? ''), $b);
+                return Assistant::Review($agent, $m[1], array_values((array)($b['renders'] ?? $b['render'] ?? [])), $b);
             });
             return;
         }

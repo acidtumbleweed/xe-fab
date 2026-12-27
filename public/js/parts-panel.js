@@ -8,7 +8,8 @@ import { el } from './dom.js';
 const PALETTE = ['#5a9bdc', '#e8964a', '#6cc070', '#d06aa8', '#e3c44f', '#59c3c3', '#a98be0', '#e06b6b', '#9bb06b', '#c89670'];
 export const paletteColor = (i) => PALETTE[i % PALETTE.length];
 
-export function partsPanel(root, { onChange, onHighlight, onExport }) {
+// footer: an element shown under the list (the model's edits).
+export function partsPanel(root, { onChange, onHighlight, onExport, footer }) {
   let parts = [];    // [{name, color (from the file or null), size: [x, y, z], volume, triangles}]
   let settings = []; // [{name?, color?, hidden?}]
   let selected = -1;
@@ -57,6 +58,7 @@ export function partsPanel(root, { onChange, onHighlight, onExport }) {
           el('button', { type: 'button', class: 'button small', title: 'Save this part alone as 3MF', onclick: () => onExport(i, '3mf') }, '3MF'))));
     });
     root.append(list);
+    if (footer) root.append(footer);
   }
 
   function select(i) {

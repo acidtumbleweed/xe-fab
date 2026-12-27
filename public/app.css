@@ -201,3 +201,20 @@ details.group summary { cursor: pointer; color: var(--muted); margin-bottom: 8px
 .spinner { width: 12px; height: 12px; border: 2px solid var(--muted); border-top-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .check.small { font-size: 12px; }
+.msg ul, .msg ol { margin: 0 0 6px; padding-left: 20px; }
+.msg li { margin: 2px 0; }
+.msg code { font-family: var(--mono); font-size: 12px; background: var(--panel); padding: 0 3px; border-radius: 3px; }
+.msg.auto { opacity: 0.8; border-style: dashed; }
+
+/* ---- A model's edits (Parts tab) */
+.edits { margin-top: 18px; border-top: 1px solid var(--border); padding-top: 12px; display: grid; gap: 6px; }
+.edits h3 { margin: 0; }
+.edits p { margin: 0; }
+.edit-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.edit { display: flex; gap: 8px; align-items: flex-start; background: var(--raised); border: 1px solid var(--border); border-radius: var(--radius); padding: 6px 8px; }
+.edit.off { opacity: 0.55; }
+.edit-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.edit .badge { font-size: 11px; }
+.edits textarea { width: 100%; resize: vertical; }
+.edits .spinner { display: inline-block; vertical-align: -2px; }
+.mono { font-family: var(--mono); }

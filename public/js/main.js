@@ -1,5 +1,6 @@
 // xe-fab's page: the library (left), the 3D view (middle) and the project's tabs (right). A case project is rebuilt
-// from its design on every change and saved a moment later; a model project shows the STL it was made from.
+// from its design on every change and saved a moment later; a model project shows the file it was made from, with
+// its edits (model-edits.js) made.
 
 import { api, get, post, remove } from './api.js';
 import { assistantPanel } from './assistant.js';
@@ -10,7 +11,10 @@ import { $, $$, el, store, tabs } from './dom.js';
 import { build, lidForPrinting } from './enclosure.js';
 import { meshBounds, meshVolume, write3mf, writeStl } from './files.js';
 import { concat, formatOf, readModel } from './import.js';
+import { editsPanel } from './edits-panel.js';
+import { applyEditsAsync, boundsOf, flats, normalizeEdits } from './model-edits.js';
 import { partsPanel } from './parts-panel.js';
+import { loadImage, sectionTile, sheet } from './pictures.js';
 import { STATUSES, orderForm } from './order-form.js';
 import { Viewer } from './viewer.js';
 
@@ -23,7 +27,10 @@ let projects = [];
 let current = null;      // the open project, with its design
 let shapes = null;       // what the view shows: {parts: [{name, positions, printPositions?}], board?, size, notes}
 let layout = store.get('xefab.layout', 'closed');
-let model = null;        // a model project's file: {file, format, bytes, parts: [{name, color, raw, shown, center}], notes}
+let model = null;        // a model project's file: {file, format, bytes, offset, parts: [{name, color, orig, raw, shown, center}], notes}
+                         // (orig = as in the file, raw = with the edits made, both in the file's coordinates; shown = placed in the view)
+let modelEdits = { edits: [], problems: [], notes: [] }; // the edits checked, and what checking and making them noticed
+let editRun = 0;
 let spread = false;      // a model's parts drawn apart
 let caseNotes = [];      // what normalize() changed and the builder noted, for the assistant
 
@@ -33,24 +40,131 @@ const order = orderForm($('#order-panel'), {
   onChange: (part) => { queueSave(part); if (part.status) drawList(); },
   onCopy: async (text) => { await copy(text); toast('Order summary copied.'); },
 });
+const edits = editsPanel({ onChange: (list) => setEdits(list) });
 const partsList = partsPanel($('#design-panel'), {
   onChange: (settings) => { if (current) { current.parts = settings; queueSave({ parts: settings }); drawModel(); } },
   onHighlight: (i) => highlight(i),
   onExport: (i, kind) => exportParts([i], kind),
+  footer: edits.root,
 });
 const showTab = tabs($('#tabs'), $('#panel'), 'xefab.tab');
 const assistant = assistantPanel($('#assistant-panel'), {
   desktop: DESKTOP,
   project: () => current,
-  facts: () => current?.kind === 'case'
-    ? { design: normalize(form.get()).design, problems: caseNotes }
-    : { parts: model ? model.parts.map((p, i) => ({ name: partsList.nameOf(i), size: p.info.size, volume: p.info.volume, hidden: partsList.hidden(i) })) : [] },
+  facts: () => current?.kind === 'case' ? { design: normalize(form.get()).design, problems: caseNotes } : modelFacts(),
   boards: () => Object.entries(BOARDS).filter(([key]) => key !== 'custom').map(([key, b]) => ({ key, ...b })),
-  apply: (raw) => { const problems = useDesign(raw); viewer.fit(); return problems; },
-  restore: (raw) => { useDesign(raw); },
-  renders: () => renders(),
+  // What a reply changes ({design} or {edits}), made → what checking it changed. state() is what Undo goes back to.
+  apply: async (change) => {
+    if (change.design) { const problems = useDesign(change.design); viewer.fit(); return problems; }
+    if (change.edits) { await setEdits(change.edits); return modelEdits.problems; }
+    return [];
+  },
+  state: () => current?.kind === 'case' ? { design: normalize(form.get()).design } : { edits: (current?.edits || []).map((e) => ({ ...e })) },
+  // Pictures of the project as it is now, sent with each message (and to check a change): data: URLs.
+  views: () => current?.kind === 'case' ? renders().then((r) => (r ? [r] : [])) : modelViews(),
+  sections: (list) => modelSections(list),
   toast: (text, kind) => toast(text, kind),
 });
+
+// A model's facts for the assistant: each part's bounds and flat surfaces in the file's coordinates, the edits.
+function modelFacts() {
+  if (!model) return { parts: [], edits: current?.edits || [], problems: [] };
+  return {
+    parts: model.parts.map((p, i) => {
+      const b = boundsOf(p.raw);
+      return { name: partsList.nameOf(i), min: b.min, max: b.max, size: p.info.size, volume: p.info.volume, hidden: partsList.hidden(i), flats: i < 8 ? flats(p.raw, 14) : [] };
+    }),
+    edits: current.edits || [],
+    problems: [...modelEdits.problems, ...modelEdits.notes],
+  };
+}
+
+// The model's edits changed (by the panel, the assistant or an undo): saved, and made again. → when they're made.
+async function setEdits(list) {
+  if (!current || current.kind !== 'model') return;
+  current.edits = normalizeEdits(list, model ? model.parts.length : 1).edits;
+  queueSave({ edits: current.edits });
+  await makeEdits();
+}
+
+// Every part with its edits made (in a worker), placed in the view, measured and drawn again.
+async function makeEdits() {
+  if (!model) return;
+  const run = ++editRun;
+  const { edits: list, problems } = normalizeEdits(current.edits || [], model.parts.length);
+  modelEdits = { edits: list, problems, notes: [] };
+  const many = model.parts.length > 1;
+  edits.set(list, problems, (i) => partsList.nameOf(i), model.parts.length);
+  edits.busy(true);
+  const notes = [];
+  await Promise.all(model.parts.map(async (part, i) => {
+    const mine = list.filter((e) => e.part === i);
+    try {
+      const r = await applyEditsAsync(part.orig, mine);
+      if (run !== editRun) return;
+      part.raw = r.positions;
+      notes.push(...r.notes.map((n) => (many ? partsList.nameOf(i) + ': ' : '') + n));
+    } catch (err) {
+      if (run !== editRun) return;
+      part.raw = part.orig;
+      notes.push(`${many ? partsList.nameOf(i) + ': ' : ''}the changes couldn't be made (${err.message}).`);
+    }
+    place(part);
+  }));
+  if (run !== editRun || !model) return;
+  modelEdits.notes = notes;
+  edits.busy(false);
+  edits.set(list, [...problems, ...notes], (i) => partsList.nameOf(i), model.parts.length);
+  partsList.set(model.parts.map((part) => ({ name: part.name, color: part.color, ...part.info })), current.parts);
+  drawModel();
+}
+
+// A part's edited triangles placed in the view (the whole model as it came: centred, standing on the grid).
+function place(part) {
+  const shown = new Float32Array(part.raw.length), o = model.offset;
+  for (let i = 0; i < shown.length; i += 3) { shown[i] = part.raw[i] + o[0]; shown[i + 1] = part.raw[i + 1] + o[1]; shown[i + 2] = part.raw[i + 2] + o[2]; }
+  const b = meshBounds(shown);
+  part.shown = shown;
+  part.center = [0, 1, 2].map((k) => (b.min[k] + b.max[k]) / 2);
+  part.info = describe(part.name, part.raw);
+}
+
+// Pictures of a model for the assistant: views from six sides, and sections through the middle with rulers.
+async function modelViews() {
+  if (!model) return [];
+  const saved = { ...viewer.camera, target: [...viewer.camera.target] }, wasSpread = spread;
+  if (spread) { spread = false; drawModel(); }
+  viewer.fovDegrees = 14;
+  const kinds = [
+    ['iso', '3D'], ['front', 'From the front (-y): x to the right, z up'], ['back', 'From the back (+y): x to the LEFT, z up'],
+    ['left', 'From the left (-x): y to the LEFT, z up'], ['right', 'From the right (+x): y to the right, z up'], ['bottom', 'From below (-z): x to the right, the front (-y) at the top'],
+  ];
+  const shots = [];
+  for (const [kind, label] of kinds) { viewer.look(kind); shots.push({ src: viewer.snapshot(), label }); }
+  viewer.fovDegrees = 0;
+  if (wasSpread) { spread = true; drawModel(); }
+  Object.assign(viewer.camera, saved);
+  viewer.draw();
+  const tiles = await Promise.all(shots.map(async (s) => ({ image: await loadImage(s.src), label: s.label })));
+  const b = shownBounds();
+  const middle = [0, 1, 2].map((k) => (b.min[k] + b.max[k]) / 2);
+  return [sheet(tiles, 3, 'Views of the model'), await modelSections(['x', 'y', 'z'].map((axis, k) => ({ axis, at: Math.round(middle[k] * 100) / 100 })))];
+}
+
+// Sections of the shown parts, in the file's coordinates: [{axis, at}] → one picture.
+async function modelSections(list) {
+  if (!model) return null;
+  const parts = model.parts.map((p, i) => ({ positions: p.raw, color: partsList.colorOf(i) })).filter((_, i) => !partsList.hidden(i));
+  if (!parts.length) return null;
+  const b = shownBounds();
+  const tiles = list.slice(0, 4).map((s) => ({ image: sectionTile(parts, b, s.axis, s.at) }));
+  return sheet(tiles, Math.min(2, tiles.length), 'Sections (file coordinates, mm)');
+}
+
+function shownBounds() {
+  const shown = model.parts.filter((_, i) => !partsList.hidden(i));
+  return boundsOf(concat((shown.length ? shown : model.parts).map((p) => p.raw)));
+}
 
 // A design from the assistant (or an undo): checked, shown in the form, built and saved. → what normalize() changed.
 function useDesign(raw) {
@@ -137,6 +251,8 @@ async function openProject(id) {
   order.set(p);
   viewer.clear();
   model = null;
+  modelEdits = { edits: [], problems: [], notes: [] };
+  editRun++;
   if (p.kind === 'case') {
     partsList.clear();
     const { design, problems } = normalize(p.design);
@@ -195,16 +311,13 @@ async function showModel(p) {
     if (!current || current.id !== p.id) return; // another project was opened meanwhile
     const all = meshBounds(concat(read.parts.map((part) => part.positions)));
     const offset = [-(all.min[0] + all.max[0]) / 2, -(all.min[1] + all.max[1]) / 2, -all.min[2]];
-    const parts = read.parts.map((part) => {
-      const shown = new Float32Array(part.positions.length);
-      for (let i = 0; i < shown.length; i += 3) for (let k = 0; k < 3; k++) shown[i + k] = part.positions[i + k] + offset[k];
-      const b = meshBounds(shown);
-      return { name: part.name, color: part.color || null, raw: part.positions, shown, center: [0, 1, 2].map((k) => (b.min[k] + b.max[k]) / 2), info: describe(part.name, part.positions) };
-    });
-    model = { file: p.model.file, format: read.format, bytes, parts, notes: read.notes, middle: [0, 0, (all.max[2] - all.min[2]) / 2] };
-    partsList.set(parts.map((part) => ({ name: part.name, color: part.color, ...part.info })), p.parts);
+    model = { file: p.model.file, format: read.format, bytes, offset, parts: [], notes: read.notes, middle: [0, 0, (all.max[2] - all.min[2]) / 2] };
+    model.parts = read.parts.map((part) => ({ name: part.name, color: part.color || null, orig: part.positions, raw: part.positions }));
+    model.parts.forEach(place);
+    partsList.set(model.parts.map((part) => ({ name: part.name, color: part.color, ...part.info })), p.parts);
     drawModel();
     viewer.fit();
+    await makeEdits();
   } catch (err) {
     showInfo([], [err.message]);
   }
@@ -228,7 +341,7 @@ function drawModel() {
     size: shown.length ? sizeOf(shown.map((p) => p.raw)) : [0, 0, 0],
     volume: visible.reduce((n, p) => n + p.volume, 0),
   };
-  showInfo([total], model.notes);
+  showInfo([total], [...model.notes, ...modelEdits.problems, ...modelEdits.notes]);
 }
 
 // One part bright, the rest faint (-1 = all as they are).
@@ -511,7 +624,7 @@ async function exportParts(indexes, kind) {
   try {
     if (kind === 'stl') {
       // An STL exported whole goes out exactly as it came.
-      const whole = model.format === 'stl' && indexes.length === model.parts.length;
+      const whole = model.format === 'stl' && indexes.length === model.parts.length && !modelEdits.edits.some((e) => !e.off);
       path = await saveBytes('stl', base + '.stl', whole ? model.bytes : writeStl(concat(parts.map((p) => p.positions)), base));
     } else {
       path = await saveBytes('3mf', base + '.3mf', write3mf(parts));

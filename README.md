@@ -38,9 +38,13 @@ In a browser: `composer build && php -S 127.0.0.1:8191 -t public public/index.ph
   picture**, paste or drop). The assistant writes the whole design; xe-fab checks it, builds it and shows it at once,
   with **Undo**. With **Check its work** (when an agent can see pictures) it then looks at four renders of what it made
   and corrects it, up to twice. **Ideas** gives a few different directions to pick from; the new-case sheet takes a
-  description too, for a first version straight away. For a model project it answers questions about printing,
-  materials and ordering. Conversations and their pictures are kept with the project.
-- **The view**: drag to turn, right-drag or Shift+drag to pan, wheel to zoom, double-click to fit. **Closed**, **Open**
+  description too, for a first version straight away. For a model project it changes the model (move a mount, fill
+  a hole, add a boss, a foot or a rib, cut a slot, engrave a name; see **Changes** below) and answers questions about
+  printing, materials and ordering. When the agent can see pictures, each message carries pictures of the project as
+  it is now (for a model: views from six sides and sections with millimetre rulers), and for a model it can ask for
+  more sections before it cuts. Conversations and their pictures are kept with the project.
+- **The view**: drag to turn, right-drag or Shift+drag to pan, wheel to zoom, double-click to fit; 3D, top, front, side
+  and below. **Closed**, **Open**
   (lid lifted) and **Print bed** (lid upside down beside the base, as they're exported). The board can be hidden.
 - **Export 3MF** (Ctrl+E): one file with the base and lid as separate parts, in millimetres: what most print services
   prefer. **Export STL**: one file per part. **Save as file**: an `.xefab` file with the design (opened again with
@@ -48,7 +52,7 @@ In a browser: `composer build && php -S 127.0.0.1:8191 -t public public/index.ph
 - **Order** tab: status (draft, ready, ordered, received, archived), service, material, colour, quantity, price, date,
   tracking and the order page; the parts' volume and solid weight in that material; **Copy an order summary** for a
   quote request. **Notes** keeps anything else.
-- **Open…** a model: it becomes a model project (viewed, measured, exported, ordered; not reshaped). Its parts are what
+- **Open…** a model: it becomes a model project (viewed, measured, changed, exported, ordered). Its parts are what
   the file has:
   - **3MF**: each object, by name and colour (components, transforms, units and the production extension's separate
     model files are followed);
@@ -79,13 +83,26 @@ file is opened, in a worker so a big file doesn't freeze the window. A STEP file
 it (an "external references" assembly) has no shapes of its own, and xe-fab doesn't follow the references (not even in
 a zip): export the assembly as one file from CAD.
 
+- **Changes** (Parts tab, for a model): shapes added to or cut from its parts at exact coordinates in the file's own
+  millimetres: fills, bosses, feet, holes, pockets, nut traps, slots, text. The assistant writes them; each is listed
+  in plain words, can be switched off (to compare) or removed, and all of them can be edited as JSON. The file stays as
+  it came; the changes are made again each time it's opened (in a worker: a big part takes a moment), and exports
+  carry them. They work on the mesh, so they suit adding and cutting, not reshaping a part: for that, change it in the
+  CAD (or the tool) that made it.
+
 ## The assistant
 
 xe-fab talks to [xe-agent](https://github.com/acidtumbleweed/xe-agent) through its local API (`src/XeAgent.php`, copied
 from xe-agent's client). It announces four tasks, whose effort and agents are chosen in xe-agent's window: `design`
-(writes or changes a case), `ideas`, `review` (checks a design against renders; needs an agent that sees pictures) and
-`advise` (questions about models, printing and ordering). xe-agent asks you to allow xe-fab the first time, keeps the
-budgets, and may ask you to approve costly requests.
+(writes or changes a case), `ideas`, `edit` (changes a model made elsewhere, and answers questions about printing and
+ordering it) and `review` (checks its work against renders; needs an agent that sees pictures). xe-agent asks you to
+allow xe-fab the first time (and again if the tasks change), keeps the budgets, and may ask you to approve costly
+requests.
+
+For a model, the assistant gets each part's bounds and its biggest flat surfaces (exactly where they lie), the views
+and sections, and the hardware it's likely to need (tripod nuts and inserts, M2-M4 screws, nuts and inserts, magnets,
+feet). It's asked to measure before it cuts, to fill what it moves, and to leave material around holes; it can ask for
+sections at any coordinate, and xe-fab sends them back at once.
 
 The assistant is told what xe-fab can build (the design format, every limit) and what prints well: wall thicknesses,
 engraving depths, which holes print in walls without sagging, sizes of common parts (LEDs, buttons, displays, USB-C),

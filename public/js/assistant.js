@@ -1,7 +1,9 @@
 // The Assistant tab: a project's conversation with xe-agent (through the app's server, src/Assistant.php). The person
-// writes and adds pictures (button, paste or drop); the assistant answers, and for a case it writes the whole design,
-// which is checked with normalize(), applied at once (with Undo) and, when "Check its work" is on and an agent can see
-// pictures, rendered and shown back to it to correct (up to twice). Ideas come back as cards to pick from.
+// writes and adds pictures (button, paste or drop); the assistant answers. For a case it writes the whole design, for
+// a model its edits; either is checked, made at once (with Undo) and, when "Check its work" is on and the agent can see
+// pictures, rendered and shown back to it to correct (up to twice). For a model it may first ask to see sections,
+// which are drawn and sent back to it. Ideas come back as cards to pick from. Pictures of the project as it is now
+// go with each message when the agent can see them.
 
 import { api, get, post, remove } from './api.js';
 import { el } from './dom.js';
@@ -9,6 +11,7 @@ import { el } from './dom.js';
 const MAX_PICTURES = 4;
 const PICTURE_SIZE = 1568; // the longest side sent: what vision models look at anyway
 const REVIEWS = 2;
+const LOOKS = 3; // rounds of sections the assistant may ask for before it must answer
 
 // A picture (a File or Blob, or a data: URL) → a JPEG data: URL no bigger than PICTURE_SIZE.
 export async function shrinkPicture(source) {
@@ -26,14 +29,51 @@ export async function shrinkPicture(source) {
   return canvas.toDataURL('image/jpeg', 0.86);
 }
 
-// host: {desktop, project(), facts() → {design?, problems, parts?}, boards(), apply(design) → problems,
-//        restore(design), renders() → data: URL | null, toast(text, kind)}
+// A reply's text as paragraphs and lists, with **bold** and `code`: built from elements, never as HTML.
+export function prose(text) {
+  const inline = (line) => {
+    const out = [];
+    for (const piece of String(line).split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/)) {
+      if (!piece) continue;
+      if (piece.startsWith('**') && piece.endsWith('**') && piece.length > 4) out.push(el('strong', {}, piece.slice(2, -2)));
+      else if (piece.startsWith('`') && piece.endsWith('`') && piece.length > 2) out.push(el('code', {}, piece.slice(1, -1)));
+      else out.push(piece);
+    }
+    return out;
+  };
+  const blocks = [];
+  for (const block of String(text || '').replace(/\r/g, '').split(/\n{2,}/)) {
+    const lines = block.split('\n').filter((l) => l.trim());
+    if (!lines.length) continue;
+    // A list, possibly after a line that introduces it.
+    const first = lines.findIndex((l) => /^\s*([-*•]|\d+[.)])\s+/.test(l));
+    if (first >= 0 && lines.slice(first).every((l) => /^\s*([-*•]|\d+[.)])\s+/.test(l) || /^\s{2,}\S/.test(l))) {
+      if (first > 0) blocks.push(el('p', {}, ...inline(lines.slice(0, first).join('\n'))));
+      const ordered = /^\s*\d/.test(lines[first]);
+      const items = [];
+      for (const l of lines.slice(first)) {
+        if (/^\s*([-*•]|\d+[.)])\s+/.test(l)) items.push(l.replace(/^\s*([-*•]|\d+[.)])\s+/, ''));
+        else items[items.length - 1] += ' ' + l.trim();
+      }
+      blocks.push(el(ordered ? 'ol' : 'ul', {}, ...items.map((t) => el('li', {}, ...inline(t)))));
+    } else {
+      blocks.push(el('p', {}, ...inline(lines.map((l) => l.replace(/^#{1,4}\s+/, '')).join('\n'))));
+    }
+  }
+  return blocks;
+}
+
+// host: {desktop, project(), facts() → {design?, problems, parts?, edits?}, boards(),
+//        apply({design} | {edits}) → Promise of what checking it changed, state() → the same for Undo,
+//        views() → Promise of pictures of the project now (data: URLs), sections([{axis, at}]) → Promise of a picture,
+//        toast(text, kind)}
 export function assistantPanel(root, host) {
   let status = { state: 'off', label: 'AI: checking…', vision: false };
   let messages = [];
   let pictures = []; // data: URLs waiting to be sent
   let busy = false;
   let projectId = null;
+  let looks = 0;
   const undo = new Map(); // message id → the design before it was applied
   const undone = new Set();
 
@@ -86,12 +126,12 @@ export function assistantPanel(root, host) {
     head.className = 'agent-status row ' + status.state;
     label.textContent = status.label;
     connect.hidden = status.state === 'on';
-    check.hidden = !status.vision || host.project()?.kind !== 'case';
+    check.hidden = !status.vision;
     const case_ = host.project()?.kind === 'case';
     ideas.hidden = !case_;
     input.placeholder = case_
       ? 'Describe what you are building, or what to change. Add pictures of the device, a sketch or a case you like.'
-      : 'Ask about printing, materials or ordering this model. Pictures help.';
+      : 'Say what to change (move a mount, fill a hole, add a boss, engrave a name) or ask about printing it. Pictures help.';
     for (const b of [sendButton, ideas, addPicture]) b.disabled = busy || !projectId;
   }
 
@@ -155,35 +195,44 @@ export function assistantPanel(root, host) {
 
   function intro() {
     const kind = host.project()?.kind;
-    if (kind === 'model') return el('div', { class: 'msg hint muted small' }, 'Ask about printing this model: which material, how to orient it, what a service will charge, what to check before ordering.');
+    const chips = (list) => el('div', { class: 'row wrap' }, ...list.map((t) => el('button', { type: 'button', class: 'button small suggestion', onclick: () => { input.value = t; input.focus(); } }, t)));
+    if (kind === 'model') return el('div', { class: 'msg hint muted small' },
+      el('p', {}, 'The assistant can change this model: fill a hole or a pocket, move a mount, add a boss, a foot or a rib, cut a slot, engrave a name. It sees the model from every side and in sections with rulers, and measures before it cuts. It can also answer questions about printing and ordering it.'),
+      el('p', {}, 'Changes show in the Parts tab, where each one can be switched off or removed; the file itself stays as it came.'),
+      chips(['Move the tripod mount to the bottom so the camera stands upright', 'Engrave my name on the back, 5 mm letters', 'Which material and orientation should I order this in?']));
     return el('div', { class: 'msg hint muted small' },
       el('p', {}, 'Tell the assistant about the project: what the board is for, what else goes in the case (a display, buttons, a sensor, a battery), where it will live and the look you want. Pictures of the device, a sketch or a case you like help a lot.'),
       el('p', {}, 'It writes the design, the app builds it, and it can look at the result and fix it. Or press Ideas for a few directions.'),
-      el('div', { class: 'row wrap' }, ...[
+      chips([
         'A weatherproof-looking case for an outdoor weather station, with vents and a mounting tab',
         'Make it look retro, like an old radio, with a speaker grille',
         'Add a 0.96" OLED window and two buttons on the lid, labelled',
-      ].map((t) => el('button', { type: 'button', class: 'button small suggestion', onclick: () => { input.value = t; input.focus(); } }, t))));
+      ]));
   }
 
+  // What a message changes, if anything: {design} or {edits}.
+  const changeOf = (m) => (m.design ? { design: m.design } : m.edits ? { edits: m.edits } : null);
+
   function message(m) {
-    const box = el('div', { class: `msg ${m.role}${m.error ? ' error' : ''}${m.review ? ' review' : ''}` });
-    if (m.images?.length) box.append(el('div', { class: 'msg-pictures' }, ...m.images.map((n) => el('a', { href: `/projects/${projectId}/chat/${n}`, target: '_blank', rel: 'noopener' }, el('img', { src: `/projects/${projectId}/chat/${n}`, alt: 'Picture sent', loading: 'lazy' })))));
-    for (const para of String(m.text || '').split(/\n{2,}/)) if (para.trim()) box.append(el('p', {}, para.trim()));
+    const box = el('div', { class: `msg ${m.role}${m.error ? ' error' : ''}${m.review ? ' review' : ''}${m.auto ? ' auto' : ''}` });
+    if (m.images?.length) box.append(el('div', { class: 'msg-pictures' }, ...m.images.map((n) => el('a', { href: `/projects/${projectId}/chat/${n}`, target: '_blank', rel: 'noopener' }, el('img', { src: `/projects/${projectId}/chat/${n}`, alt: m.auto ? 'Sections xe-fab drew' : 'Picture sent', loading: 'lazy' })))));
+    box.append(...prose(m.text));
     if (m.note) box.append(el('p', { class: 'note small' }, m.note));
-    if (m.design) {
+    const change = changeOf(m);
+    if (change) {
       const applied = undo.has(m.id) && !undone.has(m.id);
-      const row = el('div', { class: 'row msg-actions' }, el('span', { class: 'badge ready' }, m.review ? 'Corrected' : 'Design'));
+      const row = el('div', { class: 'row msg-actions' }, el('span', { class: 'badge ready' }, m.review ? 'Corrected' : m.design ? 'Design' : `${m.edits.length} ${m.edits.length === 1 ? 'edit' : 'edits'}`));
       if (undo.has(m.id)) {
         row.append(applied
-          ? el('button', { type: 'button', class: 'button small', onclick: () => { host.restore(undo.get(m.id)); undone.add(m.id); draw(); } }, 'Undo')
-          : el('button', { type: 'button', class: 'button small', onclick: () => { host.apply(m.design); undone.delete(m.id); draw(); } }, 'Apply again'));
+          ? el('button', { type: 'button', class: 'button small', disabled: busy, onclick: async () => { await host.apply(undo.get(m.id)); undone.add(m.id); draw(); } }, 'Undo')
+          : el('button', { type: 'button', class: 'button small', disabled: busy, onclick: async () => { await host.apply(change); undone.delete(m.id); draw(); } }, 'Apply again'));
       } else {
-        row.append(el('button', { type: 'button', class: 'button small', title: 'Use this design again', onclick: () => { undo.set(m.id, host.facts().design); host.apply(m.design); draw(); } }, 'Use this design'));
+        row.append(el('button', { type: 'button', class: 'button small', disabled: busy, title: m.design ? 'Use this design again' : 'Use these edits again', onclick: async () => { undo.set(m.id, host.state()); await host.apply(change); draw(); } }, m.design ? 'Use this design' : 'Use these edits'));
       }
       if (m.problems?.length) row.append(el('span', { class: 'muted small', title: m.problems.join('\n') }, `${m.problems.length} adjusted`));
       box.append(row);
     }
+    if (m.sections?.length) box.append(el('p', { class: 'muted small' }, 'Asked to see sections at ' + m.sections.map((x) => `${x.axis} = ${x.at}`).join(', ') + '.'));
     if (m.ideas?.length) {
       box.append(el('div', { class: 'ideas' }, ...m.ideas.map((x) => el('div', { class: 'idea' },
         el('strong', {}, x.title), el('p', { class: 'small' }, x.pitch),
@@ -193,56 +242,81 @@ export function assistantPanel(root, host) {
     return box;
   }
 
-  async function send(mode) {
-    if (busy || !projectId) return;
+  // The project as the assistant gets it: the facts, and pictures of it as it is now when the agent can see them.
+  async function context(mode) {
+    const facts = host.facts();
+    const body = { mode, design: facts.design, problems: facts.problems, parts: facts.parts, edits: facts.edits, boards: host.boards() };
+    if (status.vision && mode !== 'ideas') {
+      try { body.views = (await host.views()).filter(Boolean); } catch { /* sent without them */ }
+    }
+    return body;
+  }
+
+  // mode: chat (the person's message), ideas, look (sections the assistant asked for, sent for it).
+  async function send(mode, extra = {}) {
+    if ((busy && mode !== 'look') || !projectId) return;
     if (status.state !== 'on') {
       await refresh(true);
       if (status.state !== 'on') { host.toast(status.label.replace(/^AI: /, '') + '.', 'error'); return; }
     }
-    const text = input.value.trim();
+    const text = mode === 'look' ? '' : input.value.trim();
     if (mode === 'chat' && !text && !pictures.length) { input.focus(); return; }
+    if (mode !== 'look') looks = 0;
     const id = projectId;
-    const facts = host.facts();
-    const body = { text, images: pictures, mode, design: facts.design, problems: facts.problems, parts: facts.parts, boards: host.boards() };
+    const sent = mode === 'look' ? extra.images : pictures;
     // Shown at once; replaced by the saved message when the answer comes.
-    messages.push({ id: 'pending', role: 'user', text: text || (mode === 'ideas' ? 'Give me some ideas for this case.' : ''), pending: pictures.slice() });
-    input.value = '';
-    const sent = pictures;
-    pictures = [];
-    drawTray();
-    setBusy(true, mode === 'ideas' ? 'Thinking of ideas…' : 'Thinking… (xe-agent may ask you to approve it first)');
+    messages.push({ id: 'pending', role: 'user', auto: mode === 'look', text: text || (mode === 'ideas' ? 'Give me some ideas for this case.' : mode === 'look' ? 'Here are the sections you asked for.' : ''), pending: sent.slice() });
+    if (mode !== 'look') { input.value = ''; pictures = []; drawTray(); }
+    setBusy(true, mode === 'ideas' ? 'Thinking of ideas…' : mode === 'look' ? 'Looking at the sections…' : 'Thinking… (xe-agent may ask you to approve it first)');
     try {
+      const body = { ...(await context(mode)), text, images: sent };
       const r = await api(`/projects/${id}/chat`, { method: 'POST', body, failure: 'The assistant could not be asked.' });
       if (id !== projectId) return;
       messages = messages.filter((m) => m.id !== 'pending');
       messages.push(r.mine, r.reply);
-      if (r.reply.design) await applyReply(r.reply, id);
+      await handle(r.reply, id);
     } catch (err) {
       messages = messages.filter((m) => m.id !== 'pending');
-      if (id === projectId) { input.value = text; pictures = sent; drawTray(); }
+      if (id === projectId && mode !== 'look') { input.value = text; pictures = sent; drawTray(); }
       host.toast(err.message, 'error');
       refresh();
     } finally {
-      setBusy(false);
+      if (mode !== 'look') setBusy(false);
     }
   }
 
-  // A design from the assistant: applied (normalize() inside host.apply), then checked against renders if asked.
-  async function applyReply(reply, id, round = 0) {
-    undo.set(reply.id, host.facts().design);
-    reply.problems = host.apply(reply.design);
-    draw();
+  // A reply that changes something or asks to see more: made, looked at, checked.
+  async function handle(reply, id, round = 0) {
+    const change = changeOf(reply);
+    if (change) {
+      undo.set(reply.id, host.state());
+      setBusy(true, reply.edits ? 'Making the changes…' : 'Building it…');
+      reply.problems = await host.apply(change);
+      draw();
+    }
+    if (reply.sections?.length && looks < LOOKS) {
+      looks++;
+      const picture = await host.sections(reply.sections);
+      if (picture && id === projectId) await send('look', { images: [picture] });
+      return;
+    }
+    if (change) await review(reply, id, round);
+  }
+
+  // The assistant looks at what it made and corrects it, up to REVIEWS times.
+  async function review(reply, id, round) {
     if (!checkBox.checked || !status.vision || round >= REVIEWS) return;
     setBusy(true, 'Looking at what it made…');
-    await new Promise((r) => setTimeout(r, 60)); // let the view draw the new case first
-    const render = await host.renders();
-    if (!render || id !== projectId) return;
-    const facts = host.facts();
+    await new Promise((r) => setTimeout(r, 60)); // let the view draw the change first
+    const renders = (await host.views()).filter(Boolean);
+    if (!renders.length || id !== projectId) return;
     try {
-      const r = await api(`/projects/${id}/chat/review`, { method: 'POST', body: { render, design: facts.design, problems: facts.problems, boards: host.boards() }, failure: 'The design could not be checked.' });
+      const body = { ...(await context('chat')), renders };
+      delete body.views;
+      const r = await api(`/projects/${id}/chat/review`, { method: 'POST', body, failure: 'It could not be checked.' });
       if (id !== projectId) return;
       messages.push(r);
-      if (r.design) await applyReply(r, id, round + 1);
+      if (changeOf(r)) await handle(r, id, round + 1);
       else draw();
     } catch (err) {
       host.toast(err.message, 'error');
