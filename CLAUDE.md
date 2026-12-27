@@ -51,13 +51,19 @@ build/ by `composer build`), plain ES modules in public/js (no build step, no pa
   `edits-panel.js` lists them under the parts. `flats()` and `section()` feed the assistant; `pictures.js` draws
   sections with rulers and sheets of views.
 - **Builds** (kind "build", `sculpt.js`; the recipe is kept as the project's `design`): {format 1, detail draft|normal|
-  fine, parts: [{name, color?, shapes: [node]}]}, a node = {shape (sphere ellipsoid box cylinder cone capsule torus lathe
-  extrude text group), sizes, at?, turn? [rx, ry, rz], op add|cut|intersect, blend?, mirror?, repeat?}. `normalizeBuild`
+  fine, parts: [{name, color?, at?, turn?, shapes: [node]}]}, a node = {shape (sphere ellipsoid box cylinder cone capsule
+  torus lathe extrude text stroke group), sizes, at?, turn? [rx, ry, rz], op add|cut|intersect, blend?, mirror?,
+  repeat?}. A part's at/turn place its mesh after it's made (`placed`; `own()`'s order: x, y, z turns, then the move). `normalizeBuild`
   is the checker (problems said); `makeBuild` folds signed distances (bounds, never more than the truth: box culling and
   block skipping rely on it; smooth min for blends), meshes by marching tetrahedra (`surface`: Kuhn split, so always
   closed, thin sheets too; surface nets weren't) and `simplify`s (quadric edge collapse, link check, ≤ 26 triangles round
-  a point, flip check). Cell = the biggest part's longest side (or a third of the whole) / `DETAIL`; the page makes a `preview`, then the recipe's detail, in
-  `sculpt-worker.js` (`makeBuildAsync` stops a stale run). main.js shows a build as a model (`model.format` 'build',
+  a point, flip check). Cell = `cellFor`: the biggest part's longest side in its own frame (or, for several, the cube root of their boxes'
+  volumes, if bigger) / `DETAIL`, so placing parts never changes it. `makeBuildAsync` makes each part once per cell
+  (`makePart` in `sculpt-worker.js`, a new run stops a stale one) and keeps it (key: cell + shapes JSON, 300 kept), then
+  places them and checks fits (`fitNotes`); `prefer` returns kept parts at the finer detail (`whole` when all were), so
+  a move or a stroke shows at once. The page asks for `preview` (preferring the recipe's detail), then the detail.
+  `movedPart` (gizmo: by, or a turn about a point) and `strokeShape` (brush hits → a stroke node in the part's frame)
+  are the tools' recipe changes; `distanceOf` is in the build's coordinates. main.js shows a build as a model (`model.format` 'build',
   `isParts`), smooth normals (`viewer.smoothNormals`); `recipe-panel.js` lists it; .xefab files carry {kind: build, build,
   parts}. Assistant: task `build`, `SYSTEM_BUILD` + `BUILD` + `MAKING_BUILD`, replies {"build", "parts"?}. makeBuild's
   notes: `piecesOf` (a part in several pieces) and `fits` (parts overlapping or touching, each part's points against
@@ -77,6 +83,18 @@ build/ by `composer build`), plain ES modules in public/js (no build step, no pa
   files in `models/`. Paths on disk only from dialogs answered in PHP (`Files::Save/Open`) or the install's openUrl
   (`/open?path=` → the page → POST /files/import), and only .xefab and the model kinds (`Files::MODELS`), checked by content. Data folder =
   phpxe-desktop's, else storage/, `XEFAB_DATA` overrides. No mbstring.
+- **Workspace** (index.html, app.css): title bar, tool rail, projects pane | resizer | stage | resizer | inspector
+  (grid columns pinned, so a hidden pane leaves its column empty), status bar. `workspace.js` (panes shown/hidden and
+  widths in localStorage, the keys sheet `KEYS`, status hint), `icons.js` (inline SVG paths, `data-icon`), `tools.js`
+  (the rail: select/move/turn/clay/carve/measure, selection synced with `parts-panel.js`, the options bar, keys; the
+  page's `host` callbacks), `gizmo.js` and `navigator.js` (the view cube) and `brush.js` draw on the viewer's 2D layer
+  and take the pointer through `viewer.tools` (first that says yes to `down`; the cube is first). `viewer.js`: meshes
+  with offset + 3 × 4 matrix (`place`, a live preview until the part is made again; main.js keeps it as
+  `part.preview`), shaded/wire/x-ray, orthographic, selection rim and hover, `pick` (ray vs triangles), `project`,
+  `ray`, `scaleAt`, zoom to the pointer, `look(kind, animate)` (snapshots stay synchronous: `look` without animate);
+  `snapshot()` is always shaded, perspective, unselected (the assistant's pictures). Undo/redo in main.js: `remember(key)`
+  before a change (same key within 1.5 s counts once), `stateNow()` / `applyState()` (also the assistant's Undo). The
+  design form edits its design in place: it gets a copy, `current.design` is the case's truth.
 - Text from projects goes in with textContent (`dom.js` `el()`).
 - **Assistant** (xe-agent): `src/XeAgent.php` copied from xe-agent's client (only its comment line added), `AgentStatus`
   (tasks design/ideas/edit/review; `AgentUnavailable` = 503), `Assistant` (prompts: `FORMAT`, `MAKING`, per mode; the

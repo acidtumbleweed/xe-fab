@@ -1,17 +1,45 @@
 <layout title="xe-fab" desktop="{desktop}" opening="{opening}">
-    <header class="toolbar">
-        <span class="app-name">xe-fab</span>
-        <button type="button" class="button primary" id="new-case" title="A new case for a board, or a part made from shapes: a figure, a game piece, a kit part (Ctrl+N)">New…</button>
-        <button type="button" class="button" id="open-file" title="Open an .xefab design, or a model: STL, 3MF, OBJ, STEP, or a zip of them (Ctrl+O)">Open…</button>
+    <header class="titlebar">
+        <span class="brand" data-icon="logo" data-icon-size="20">xe-fab</span>
+        <div class="tb-group">
+            <button type="button" class="tb-button accent" id="new-case" data-icon="new" title="New: a case for a board, or a part made from shapes (Ctrl+N)">New</button>
+            <button type="button" class="tb-button" id="open-file" data-icon="open" title="Open an .xefab design, or a model: STL, 3MF, OBJ, STEP, or a zip of them (Ctrl+O)">Open</button>
+        </div>
+        <div class="tb-group needs-project">
+            <button type="button" class="tb-button icon-only" id="undo" data-icon="undo" title="Undo (Ctrl+Z)" aria-label="Undo" disabled></button>
+            <button type="button" class="tb-button icon-only" id="redo" data-icon="redo" title="Redo (Ctrl+Shift+Z)" aria-label="Redo" disabled></button>
+        </div>
+        <span class="spacer"></span>
+        <span class="doc-title needs-project" id="doc-title"></span>
         <span class="spacer"></span>
         <span class="save-state muted" id="save-state" aria-live="polite"></span>
-        <button type="button" class="button" id="export-xefab" title="Save the design as an .xefab file to share or keep">Save as file…</button>
-        <button type="button" class="button" id="export-stl" title="STL files for printing: the base and the lid, laid out for the print bed">Export STL…</button>
-        <button type="button" class="button primary" id="export-3mf" title="One 3MF file with the base and the lid as separate parts: what most print services prefer">Export 3MF…</button>
+        <div class="tb-group needs-project">
+            <button type="button" class="tb-button" id="export-xefab" data-icon="save" title="Save the design as an .xefab file to share or keep">Save as file</button>
+            <button type="button" class="tb-button" id="export-stl" data-icon="export" title="STL files for printing (Ctrl+Shift+E)">STL</button>
+            <button type="button" class="tb-button accent" id="export-3mf" data-icon="export" title="One 3MF file with every part, named and coloured: what most print services prefer (Ctrl+E)">Export 3MF</button>
+        </div>
+        <button type="button" class="tb-button icon-only" id="help" data-icon="help" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts"></button>
     </header>
 
-    <main class="workspace">
+    <main class="workspace" id="workspace">
+        <nav class="rail" aria-label="Tools">
+            <div class="rail-tools" role="radiogroup" aria-label="Tool">
+                <button type="button" class="rail-button" data-tool="select" data-icon="select" data-icon-size="20" title="Select (Q): click a part to select it" aria-label="Select"></button>
+                <button type="button" class="rail-button" data-tool="move" data-icon="move" data-icon-size="20" title="Move (W): drag the arrows or squares; Ctrl snaps to 1 mm" aria-label="Move"></button>
+                <button type="button" class="rail-button" data-tool="turn" data-icon="turn" data-icon-size="20" title="Turn (E): drag a ring; Ctrl snaps to 15°" aria-label="Turn"></button>
+                <span class="rail-sep"></span>
+                <button type="button" class="rail-button" data-tool="clay" data-icon="brush" data-icon-size="20" title="Clay brush (B): paint material on a part made from shapes; Ctrl carves" aria-label="Clay brush"></button>
+                <button type="button" class="rail-button" data-tool="carve" data-icon="carve" data-icon-size="20" title="Carve brush (C): cut grooves into a part made from shapes" aria-label="Carve brush"></button>
+                <span class="rail-sep"></span>
+                <button type="button" class="rail-button" data-tool="measure" data-icon="measure" data-icon-size="20" title="Measure (M): click two points on the parts" aria-label="Measure"></button>
+            </div>
+            <span class="spacer"></span>
+            <button type="button" class="rail-button" id="toggle-library" data-icon="left" data-icon-size="20" title="Projects pane (Ctrl+[)" aria-label="Show or hide the projects panel"></button>
+            <button type="button" class="rail-button" id="toggle-panel" data-icon="right" data-icon-size="20" title="Inspector (Ctrl+])" aria-label="Show or hide the inspector"></button>
+        </nav>
+
         <aside class="library" aria-label="Projects">
+            <div class="pane-title">Projects</div>
             <div class="library-head">
                 <input type="search" class="input" id="search" placeholder="Search projects" aria-label="Search projects">
                 <select class="select" id="filter" aria-label="Show projects by status">
@@ -24,45 +52,58 @@
                 </select>
             </div>
             <ul class="projects" id="projects"></ul>
-            <p class="library-empty muted" id="library-empty" hidden>No projects yet. Start with <strong>New…</strong> (a case for a board, or a figure, game piece or kit part made from shapes), or open a model (STL, 3MF, OBJ, STEP or a zip).</p>
+            <p class="library-empty muted" id="library-empty" hidden>No projects yet. Start with <strong>New</strong> (a case for a board, or a figure, game piece or kit part made from shapes), or open a model (STL, 3MF, OBJ, STEP or a zip).</p>
         </aside>
+        <div class="resizer" id="resize-library" role="separator" aria-orientation="vertical" aria-label="Resize the projects panel" tabindex="0"></div>
 
         <section class="stage" aria-label="3D view">
             <canvas id="view"></canvas>
-            <div class="stage-tools">
-                <div class="segmented" role="group" aria-label="Camera">
-                    <button type="button" data-look="iso">3D</button>
-                    <button type="button" data-look="top">Top</button>
-                    <button type="button" data-look="front">Front</button>
-                    <button type="button" data-look="right">Side</button>
-                    <button type="button" data-look="bottom" title="From below">Below</button>
+            <div class="overlay-top">
+            <div class="viewbar needs-project">
+                <div class="seg" role="group" aria-label="Display">
+                    <button type="button" data-mode="shaded" data-icon="shaded" title="Shaded (Z cycles)" aria-label="Shaded"></button>
+                    <button type="button" data-mode="wire" data-icon="wire" title="Shaded with the mesh's edges" aria-label="Wireframe"></button>
+                    <button type="button" data-mode="xray" data-icon="xray" title="See-through" aria-label="X-ray"></button>
                 </div>
-                <div class="segmented" role="group" aria-label="Arrangement" id="layouts">
+                <div class="seg" role="group" aria-label="View">
+                    <button type="button" id="ortho" data-icon="ortho" title="Orthographic (O): no perspective, true proportions" aria-label="Orthographic"></button>
+                    <button type="button" id="grid" data-icon="grid" title="Grid (G)" aria-label="Grid"></button>
+                    <button type="button" id="fit" data-icon="fit" title="Frame the selection, or everything (F)" aria-label="Frame"></button>
+                </div>
+                <div class="seg" role="group" aria-label="Arrangement" id="layouts">
                     <button type="button" data-layout="closed" title="The lid on the base">Closed</button>
                     <button type="button" data-layout="open" title="The lid lifted off">Open</button>
                     <button type="button" data-layout="print" title="As they go on the print bed: the lid upside down beside the base">Print bed</button>
                 </div>
-                <div class="segmented" role="group" aria-label="Parts" id="spread">
-                    <button type="button" data-spread="together" title="The parts where the file puts them">Together</button>
+                <div class="seg" role="group" aria-label="Parts" id="spread">
+                    <button type="button" data-spread="together" title="The parts where they are">Together</button>
                     <button type="button" data-spread="apart" title="The parts moved apart from the middle, to see each one">Apart</button>
                 </div>
-                <label class="check"><input type="checkbox" id="show-board" checked> Board</label>
-                <label class="check"><input type="checkbox" id="show-lid" checked> Lid</label>
+                <label class="chip check"><input type="checkbox" id="show-board" checked> Board</label>
+                <label class="chip check"><input type="checkbox" id="show-lid" checked> Lid</label>
+            </div>
+            <div class="tool-options" id="tool-options" hidden></div>
             </div>
             <div class="stage-info" id="stage-info"></div>
             <div class="stage-empty" id="stage-empty">
+                <span class="empty-mark" data-icon="logo" data-icon-size="44"></span>
                 <h2>Parts to have made, ready to print</h2>
-                <p>Design a case for a board, make a figure, a game piece or a kit from shapes (or describe it to the assistant), or open a model, then export STL or 3MF files to send to a print service. Your projects and their orders are kept on the left.</p>
-                <button type="button" class="button primary" id="new-case-2">New…</button>
+                <p>Design a case for a board, make a figure, a game piece or a kit from shapes (or describe it to the assistant), or open a model, then export STL or 3MF files to send to a print service.</p>
+                <div class="row center">
+                    <button type="button" class="button primary" id="new-case-2">New…</button>
+                    <button type="button" class="button" id="open-file-2">Open a model…</button>
+                </div>
             </div>
+            <div class="busy-chip" id="busy" hidden><span class="spinner"></span><span id="busy-text"></span></div>
         </section>
+        <div class="resizer" id="resize-panel" role="separator" aria-orientation="vertical" aria-label="Resize the inspector" tabindex="0"></div>
 
         <aside class="panel" id="panel">
             <nav class="tabs" role="tablist" id="tabs">
-                <button type="button" role="tab" data-tab="design">Design</button>
-                <button type="button" role="tab" data-tab="assistant" title="Design with xe-agent: describe it, add pictures, get ideas">Assistant</button>
-                <button type="button" role="tab" data-tab="order">Order</button>
-                <button type="button" role="tab" data-tab="notes">Notes</button>
+                <button type="button" role="tab" data-tab="design" data-icon="parts" data-icon-size="16">Design</button>
+                <button type="button" role="tab" data-tab="assistant" data-icon="sparkle" data-icon-size="16" title="Design with xe-agent: describe it, add pictures, get ideas">Assistant</button>
+                <button type="button" role="tab" data-tab="order" data-icon="order" data-icon-size="16">Order</button>
+                <button type="button" role="tab" data-tab="notes" data-icon="notes" data-icon-size="16">Notes</button>
             </nav>
             <div class="panel-head">
                 <input class="input title-input" id="project-name" aria-label="Project name" maxlength="120">
@@ -77,6 +118,23 @@
             </section>
         </aside>
     </main>
+
+    <footer class="statusbar">
+        <span class="status-hint" id="status-hint"></span>
+        <span class="spacer"></span>
+        <span class="status-item" id="status-selection"></span>
+        <span class="status-item" id="status-size"></span>
+        <span class="status-item" id="status-mesh"></span>
+        <span class="status-item mono" id="status-camera"></span>
+    </footer>
+
+    <div class="sheet" id="help-sheet" hidden>
+        <div class="sheet-box help-box" role="dialog" aria-labelledby="help-title">
+            <h2 id="help-title">Keyboard and mouse</h2>
+            <div class="keys" id="help-keys"></div>
+            <div class="row end"><button type="button" class="button" id="help-close">Close</button></div>
+        </div>
+    </div>
 
     <div class="sheet" id="new-sheet" hidden>
         <form class="sheet-box" id="new-form">

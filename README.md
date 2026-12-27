@@ -28,12 +28,13 @@ In a browser: `composer build && php -S 127.0.0.1:8191 -t public public/index.ph
   its ports, and a lid). With the assistant on, describe it and the first version is made straight away.
 - **Made from shapes** (Parts tab): figures and miniatures, game pieces and tokens, dolls, kits, toys, holders. A recipe
   of shapes (spheres, ellipsoids, rounded boxes and cylinders, cones, tapered capsules for limbs, tori, turned profiles,
-  extruded outlines, text, and groups of them) added, cut or intersected in order, with smooth blends, mirrored copies
+  extruded outlines, text, strokes, and groups of them) added, cut or intersected in order, with smooth blends, mirrored copies
   and repeats; each named part prints as its own piece. xe-fab makes it into a smooth, closed mesh (never a gap, thin
   parts included) and simplifies it (flat and gently curved areas lose most of their triangles, within about 0.03 mm).
   The view shows a coarse first look at once and then the chosen detail (draft, normal or fine: how small a detail
   survives); exports wait for it. xe-fab says when a part comes out in separate pieces, or two parts overlap or touch.
-  The assistant writes the recipe; the panel lists its shapes and shows it as JSON to edit.
+  The assistant writes the recipe; the panel lists its shapes and shows it as JSON to edit. Each part is made on its
+  own and kept, so moving or turning a part (its `at` and `turn`) or a brush stroke on one remakes only what changed.
 - **Presets** (New…, made from shapes): a game piece; a model kit, an original robot in 13 parts (head, torso, hips,
   upper arms, forearms with fists, thighs, shins, feet) on ball joints; a posable doll in the same 13 parts, like an
   artist's mannequin. Choose the height and the process the print service will use: nylon (MJF/SLS: tough and springy,
@@ -66,9 +67,24 @@ In a browser: `composer build && php -S 127.0.0.1:8191 -t public public/index.ph
   printing, materials and ordering. When the agent can see pictures, each message carries pictures of the project as
   it is now (for a model: views from six sides and sections with millimetre rulers), and for a model it can ask for
   more sections before it cuts. Conversations and their pictures are kept with the project.
-- **The view**: drag to turn, right-drag or Shift+drag to pan, wheel to zoom, double-click to fit; 3D, top, front, side
-  and below. **Closed**, **Open**
-  (lid lifted) and **Print bed** (lid upside down beside the base, as they're exported). The board can be hidden.
+- **The workspace**: a title bar (New, Open, undo and redo, the project's name, Save as file, STL, Export 3MF), the tool
+  rail on the left, the projects pane and the inspector (its tabs) on either side of the 3D view (drag their edges
+  to resize them, Ctrl+[ and Ctrl+] hide them, Tab hides both for the most room) and a status bar (what the tool
+  does, the selection and its size, triangles, the camera). **?** lists every key.
+- **The view**: drag to orbit, right-drag or Shift+drag to pan, wheel to zoom toward the pointer, double-click or F to
+  frame (the selected part, or everything). The view cube (top right) shows which way you look: click a face to look
+  from that side, drag it to orbit, the house for the three-quarter view; 1, 3 and 7 are front, right and top (Ctrl:
+  the opposite sides). The view bar: shaded, wireframe or x-ray (Z), orthographic (O or 5), the grid (G, 1, 10 and
+  50 mm lines and the x and y axes), frame; for a case **Closed**, **Open** (lid lifted) and **Print bed** (lid upside
+  down beside the base, as they're exported), and the board and lid shown or hidden; for parts **Together** or **Apart**.
+- **Tools** (the rail): **Select** (Q: click a part, in the view or the list); **Move** (W) and **Turn** (E): a gizmo
+  on the selected part, arrows and squares to move it along an axis or in a plane, rings to turn it, 0.1 mm and 1°
+  steps (Ctrl: 1 mm and 15°), Esc during a drag puts it back; a part made from shapes gets a new place (nothing is
+  remade), a model's part a move edit; **Clay** (B) and **Carve** (C) brushes for parts made from shapes: paint on a
+  part and the stroke becomes a shape of its recipe (a chain of balls along the surface, added and blended in or cut
+  away; size, height or depth, and mirrored in x), so it prints, saves and undoes like any shape (hold Ctrl to swap,
+  [ and ] for the size); **Measure** (M): two points on the parts, the distance and its x, y and z. Every change (the
+  tools, the panels, the assistant's) can be undone (Ctrl+Z) and redone (Ctrl+Shift+Z or Ctrl+Y).
 - **Export 3MF** (Ctrl+E): one file with the base and lid as separate parts, in millimetres: what most print services
   prefer. **Export STL**: one file per part. **Save as file**: an `.xefab` file with the design (opened again with
   **Open…**, Ctrl+O, or by double-clicking it once xe-fab is installed). Exporting a draft marks it ready to order.
@@ -83,8 +99,8 @@ In a browser: `composer build && php -S 127.0.0.1:8191 -t public public/index.ph
   - **OBJ**: each object (`o`) or group (`g`);
   - **STL**: each separate body (an STL has no names, but the pieces of a kit don't touch);
   - **zip** (as Claude and many sites hand them out): every STL, 3MF, OBJ and STEP file inside, named after its file.
-- **Parts** tab (for a model): name, colour, size and volume of each part; show or hide it, **Only** this one, and hover
-  or select one to see it alone in the view; **STL**/**3MF** saves one part by itself. **Apart** spreads the parts from
+- **Parts** tab (for a model): name, colour, size and volume of each part; show or hide it, **Only** this one, hover
+  one to light it in the view, click one to select it (as clicking it in the view does); **STL**/**3MF** saves one part by itself. **Apart** spreads the parts from
   the middle. Export STL/3MF then saves the shown parts (3MF with each part named and coloured; an STL exported whole
   is the file as it came), and the order's volume and weight count the shown parts. The changes are kept with the
   project.

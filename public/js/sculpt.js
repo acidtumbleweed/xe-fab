@@ -1,9 +1,10 @@
 // Parts made here from a recipe of shapes (figures, game pieces, dolls, kit parts, anything not a case for a board).
 // Each shape is a signed distance function (negative inside); shapes are added, cut or intersected in order, with an
-// optional smooth blend, and the surface is taken from a grid (surface nets: one point per cell the surface crosses,
-// one quad per grid edge it crosses), which is closed by construction. No BSP: nothing here leaves slivers.
+// optional smooth blend, and the surface is taken from a grid (marching tetrahedra), which is closed by construction.
+// No BSP: nothing here leaves slivers.
 //
-// A recipe: {format: 1, detail?: "draft" | "normal" | "fine", parts: [{name, color?, shapes: [node, ...]}]}
+// A recipe: {format: 1, detail?: "draft" | "normal" | "fine", parts: [{name, color?, at?, turn?, shapes: [node, ...]}]}
+//   (a part's at and turn place the whole part: it is made in its own frame, then moved, so moving it needs no remake)
 // A node:   {shape, ...its sizes, at?: [x, y, z], turn?: [rx, ry, rz] (degrees: about x, then y, then z),
 //            op?: "add" | "cut" | "intersect" (with what the nodes before it in the same list made), blend?: mm,
 //            mirror?: "x" | "y" | "z" (also a copy mirrored in the list's own frame), repeat?: {count, around?: "z",
@@ -12,11 +13,13 @@
 //   cylinder {r, h, round?} (along z); cone {r1 (bottom), r2 (top), h}; capsule {from: [x, y, z], to, r, r2?} (a
 //   tapered limb; from/to in the node's frame); torus {R, r} (around z); lathe {profile: [[r, z], ...]} (turned about
 //   z); extrude {outline: [[x, y], ...], h, round?} (along z); text {text, size (letter height), stroke?, depth};
+//   stroke {points: [[x, y, z], ...], r} (a brush stroke: a chain of balls of radius r along the points);
 //   group {shapes: [node, ...]} (its own list, moved, turned, mirrored or repeated as one).
 
 import { textSegments, TEXT_CHARS } from './marks.js';
 
-export const SHAPES = ['sphere', 'ellipsoid', 'box', 'cylinder', 'cone', 'capsule', 'torus', 'lathe', 'extrude', 'text', 'group'];
+export const SHAPES = ['sphere', 'ellipsoid', 'box', 'cylinder', 'cone', 'capsule', 'torus', 'lathe', 'extrude', 'text', 'stroke', 'group'];
+const MAX_STROKE = 256; // points in one stroke
 export const DETAIL = { preview: 90, draft: 140, normal: 220, fine: 340 }; // grid cells across the biggest part's longest side (preview: the view's first look)
 const MAX_NODES = 400, MAX_COPIES = 2000, MAX_PARTS = 40, MAX_DEPTH = 6;
 
@@ -40,7 +43,11 @@ export function normalizeBuild(raw) {
     const shapes = nodes(p.shapes, name, problems, count, 0);
     if (!shapes.length) { problems.push(`${name}: no shapes, so it's left out.`); continue; }
     if (shapes[0].op && shapes[0].op !== 'add') problems.push(`${name}: its first shape ${shapes[0].op}s from nothing.`);
-    parts.push({ name, color: /^#[0-9a-f]{6}$/i.test(p.color || '') ? p.color.toLowerCase() : null, shapes });
+    const part = { name, color: /^#[0-9a-f]{6}$/i.test(p.color || '') ? p.color.toLowerCase() : null, shapes };
+    const at = vec(p.at), turn = vec(p.turn).map((a) => num(a, -720, 720, 0));
+    if (at.some((v) => v)) part.at = at;
+    if (turn.some((v) => v)) part.turn = turn;
+    parts.push(part);
   }
   if (!parts.length) problems.push('There are no parts to make.');
   const detail = ['draft', 'normal', 'fine'].includes(src.detail) ? src.detail : 'normal';
@@ -85,6 +92,11 @@ function nodes(raw, where, problems, count, depth) {
       case 'cylinder': need('r', 'h'); o.r = pos('r', 0.05, 1000, 5); o.h = pos('h', 0.05, 2000, 10); o.round = r3(num(n.round, 0, Math.min(o.r, o.h / 2), 0)); break;
       case 'cone': o.r1 = r3(num(n.r1, 0, 1000, 5)); o.r2 = r3(num(n.r2, 0, 1000, 0)); need('h'); o.h = pos('h', 0.05, 2000, 10); break;
       case 'capsule': o.from = vec(n.from); o.to = vec(n.to, [0, 0, 10]); need('r'); o.r = pos('r', 0.05, 500, 2); o.r2 = r3(num(n.r2 ?? o.r, 0.05, 500, o.r)); break;
+      case 'stroke': {
+        const pts = (Array.isArray(n.points) ? n.points : []).filter((q) => Array.isArray(q) && q.length === 3 && q.every((v) => Number.isFinite(Number(v)))).slice(0, MAX_STROKE).map((q) => vec(q));
+        if (!pts.length) { problems.push(`${name}: a stroke needs points: left out.`); count.nodes--; continue; }
+        o.points = pts; need('r'); o.r = pos('r', 0.05, 200, 1); break;
+      }
       case 'torus': need('R', 'r'); o.R = pos('R', 0.05, 1000, 10); o.r = pos('r', 0.05, 500, 2); break;
       case 'lathe': {
         const pts = (Array.isArray(n.profile) ? n.profile : []).filter((q) => Array.isArray(q) && q.length === 2 && q.every((v) => Number.isFinite(Number(v)))).slice(0, 200).map(([r, z]) => [r3(num(r, 0, 1000, 0)), r3(num(z, -2000, 2000, 0))]);
@@ -165,6 +177,48 @@ function own(n) {
   return m;
 }
 
+// A part moved ({by: [x, y, z]}) or turned ({axis, angle (degrees, right-handed), about: [x, y, z]}) in the build's
+// coordinates, as a new part: only its at and turn change, so its mesh is reused.
+export function movedPart(part, change) {
+  const r2 = (v) => Math.round(v * 100) / 100;
+  const out = { ...part }, at = part.at || [0, 0, 0];
+  if (change.by) out.at = at.map((v, k) => r2(v + change.by[k]));
+  else {
+    const R = rot(change.axis, change.angle), c = change.about, d = at.map((v, k) => v - c[k]);
+    out.at = [0, 1, 2].map((r) => r2(R[r * 4] * d[0] + R[r * 4 + 1] * d[1] + R[r * 4 + 2] * d[2] + c[r]));
+    out.turn = placing.turnOf(mul(R, own({ turn: part.turn })));
+  }
+  if (!out.at.some((v) => v)) delete out.at;
+  if (!out.turn || !out.turn.some((v) => v)) delete out.turn;
+  return out;
+}
+
+// A brush stroke as a shape of the part: hits = [{point, normal (outward)}] in the build's coordinates; a chain of
+// balls of radius r whose surface stands `strength` × r out of the surface (or, carving, sinks that far in).
+export function strokeShape(part, hits, { r, strength = 0.5, carve = false, mirror = false, name = null }) {
+  const r2 = (v) => Math.round(v * 100) / 100;
+  const inv = invert(own(part)), depth = strength * r, sink = carve ? r - depth : depth - r;
+  const points = hits.slice(0, MAX_STROKE).map((h) => apply(inv, ...[0, 1, 2].map((k) => h.point[k] + h.normal[k] * sink)).map(r2));
+  const count = part.shapes.filter((n) => n.shape === 'stroke').length;
+  const node = { name: name || `${carve ? 'Carve' : 'Clay'} ${count + 1}`, shape: 'stroke', points, r: r2(r) };
+  if (carve) node.op = 'cut';
+  node.blend = r2(r * (carve ? 0.3 : 0.5));
+  if (mirror) node.mirror = 'x';
+  return node;
+}
+
+// For the page's move and turn tools: a part's place as a 3 × 4 matrix (row by row), its parts, and a matrix's turn
+// back as [rx, ry, rz] in degrees (own()'s order: x, then y, then z).
+export const placing = {
+  own, mul, invert, rot, apply,
+  turnOf(m) {
+    const deg = (a) => Math.round(((a * 180) / Math.PI) * 100) / 100;
+    const sy = Math.max(-1, Math.min(1, -m[8]));
+    if (Math.abs(sy) > 0.99999) return [0, deg(Math.asin(sy)), deg(Math.atan2(-m[1], m[5]))];
+    return [deg(Math.atan2(m[9], m[10])), deg(Math.asin(sy)), deg(Math.atan2(m[4], m[0]))];
+  },
+};
+
 // A node in world space: {op, k, box: [min, max], copies: [{inv, f (prim) | list (group)}]}.
 function compile(n, parent) {
   const out = { op: n.op || 'add', k: n.blend || 0, copies: [], box: [[Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]] };
@@ -236,6 +290,20 @@ function primitive(n) {
     case 'cone': {
       const hh = n.h / 2, rm = Math.max(n.r1, n.r2), f = polygon2([[0, -hh], [n.r1, -hh], [n.r2, hh], [0, hh]]);
       return [(x, y, z) => f(len2(x, y), z), [[-rm, -rm, -hh], [rm, rm, hh]]];
+    }
+    case 'stroke': {
+      const P = n.points, r = n.r, box = [[Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]];
+      for (const q of P) for (let a = 0; a < 3; a++) { box[0][a] = Math.min(box[0][a], q[a] - r); box[1][a] = Math.max(box[1][a], q[a] + r); }
+      return [(x, y, z) => {
+        let d = Infinity;
+        if (P.length === 1) return len3(x - P[0][0], y - P[0][1], z - P[0][2]) - r;
+        for (let i = 1; i < P.length; i++) {
+          const a = P[i - 1], b = P[i], ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], px = x - a[0], py = y - a[1], pz = z - a[2];
+          const t = Math.max(0, Math.min(1, (px * ux + py * uy + pz * uz) / (ux * ux + uy * uy + uz * uz || 1)));
+          d = Math.min(d, len3(px - ux * t, py - uy * t, pz - uz * t));
+        }
+        return d - r;
+      }, box];
     }
     case 'capsule': {
       const [ax, ay, az] = n.from, [bx, by, bz] = n.to, r1 = n.r, r2 = n.r2;
@@ -322,28 +390,65 @@ function nodeD(n, x, y, z, far) {
 
 // ---- Making ------------------------------------------------------------------------------------------------------
 
+// A part's own frame → the recipe's (its at and turn).
+const partFrame = (p) => own(p);
+
+// The grid cell for a recipe at a detail: the biggest part's longest side, or for many parts the side of a cube as big
+// as all their boxes together, whichever is more, over DETAIL's cells. Only the parts' own shapes count, not
+// where they are, so moving a part never changes the grid (and its mesh can be kept).
+export function cellFor(build, detail = build.detail) {
+  const boxes = build.parts.map((p) => boxOf(p.shapes.map((n) => compile(n, I))));
+  const side = (b) => Math.max(b[1][0] - b[0][0], b[1][1] - b[0][1], b[1][2] - b[0][2]);
+  const bulk = boxes.reduce((v, b) => v + (b[1][0] - b[0][0]) * (b[1][1] - b[0][1]) * (b[1][2] - b[0][2]), 0);
+  const longest = Math.max(1, ...boxes.map(side), boxes.length > 1 ? Math.cbrt(bulk) : 0);
+  return Math.min(2, Math.max(0.05, longest / (DETAIL[detail] || DETAIL.normal)));
+}
+function boxOf(list) {
+  const b = [[Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]];
+  for (const n of list) if (n.op === 'add') grow(b, n.box);
+  return b;
+}
+
+// One part's mesh in its own frame at a cell: {positions, notes}.
+export function makePart(part, cell) {
+  const list = part.shapes.map((n) => compile(n, I));
+  // Values past `far` are only bounds; a later blend wider than the gap would carry that to the surface.
+  const K = widest(list);
+  const positions = simplify(surface((x, y, z, far) => fold(list, x, y, z, far + K), boxOf(list), cell), Math.max(0.01, Math.min(0.03, cell * 0.15)));
+  const notes = [];
+  if (!positions.length) notes.push(`${part.name}: nothing is left of it (cut away, or its shapes don't overlap what they intersect).`);
+  const pieces = piecesOf(positions);
+  if (pieces > 1) notes.push(`${part.name} comes out as ${pieces} separate pieces: overlap its shapes to join them, or make each a part of its own.`);
+  return { positions, notes };
+}
+
+// A part's mesh moved from its own frame to where the recipe places it (the same array when it isn't moved).
+export function placed(positions, part) {
+  if (!part.at && !part.turn) return positions;
+  const m = partFrame(part), out = new Float32Array(positions.length);
+  for (let i = 0; i < out.length; i += 3) {
+    const x = positions[i], y = positions[i + 1], z = positions[i + 2];
+    out[i] = m[0] * x + m[1] * y + m[2] * z + m[3]; out[i + 1] = m[4] * x + m[5] * y + m[6] * z + m[7]; out[i + 2] = m[8] * x + m[9] * y + m[10] * z + m[11];
+  }
+  return out;
+}
+
+// What the parts as placed do to each other: overlaps and touches (see fits).
+export function fitNotes(build, positions) {
+  const compiled = build.parts.map((p) => ({ p, list: p.shapes.map((n) => compile(n, partFrame(p))) }));
+  return fits(compiled, positions.map((pos) => ({ positions: pos })), compiled.map(({ list }) => boxOf(list)));
+}
+
 // A checked recipe → {parts: [{name, color, positions}], notes, cell}. Every part's mesh is closed. detail overrides
 // the recipe's own (the view shows a coarse 'preview' first).
 export function makeBuild(build, detail = build.detail) {
-  const compiled = build.parts.map((p) => ({ p, list: p.shapes.map((n) => compile(n, I)) }));
-  const boxes = compiled.map(({ list }) => { const b = [[Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]]; for (const n of list) if (n.op === 'add') grow(b, n.box); return b; });
-  // The grid follows the biggest part, or a third of the whole for many small ones (a figure in 13 parts).
-  const whole = [[Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]];
-  for (const b of boxes) grow(whole, b);
-  const side = (b) => Math.max(b[1][0] - b[0][0], b[1][1] - b[0][1], b[1][2] - b[0][2]);
-  const longest = Math.max(1, ...boxes.map(side), boxes.length > 1 ? side(whole) / 3 : 0);
-  const cell = Math.min(2, Math.max(0.05, longest / (DETAIL[detail] || DETAIL.normal)));
-  const notes = [];
-  const parts = compiled.map(({ p, list }, i) => {
-    // Values past `far` are only bounds; a later blend wider than the gap would carry that to the surface.
-    const K = widest(list);
-    const positions = simplify(surface((x, y, z, far) => fold(list, x, y, z, far + K), boxes[i], cell), Math.max(0.01, Math.min(0.03, cell * 0.15)));
-    if (!positions.length) notes.push(`${p.name}: nothing is left of it (cut away, or its shapes don't overlap what they intersect).`);
-    const pieces = piecesOf(positions);
-    if (pieces > 1) notes.push(`${p.name} comes out as ${pieces} separate pieces: overlap its shapes to join them, or make each a part of its own.`);
-    return { name: p.name, color: p.color, positions };
+  const cell = cellFor(build, detail), notes = [];
+  const parts = build.parts.map((p) => {
+    const made = makePart(p, cell);
+    notes.push(...made.notes);
+    return { name: p.name, color: p.color, positions: placed(made.positions, p) };
   });
-  notes.push(...fits(compiled, parts, boxes));
+  notes.push(...fitNotes(build, parts.map((p) => p.positions)));
   return { parts, notes, cell };
 }
 
@@ -357,9 +462,9 @@ function widest(list) {
   return k;
 }
 
-// A checked part's signed distance at a point (negative inside), for checks.
+// A checked part's signed distance at a point of the build (negative inside; its at and turn applied), for checks.
 export function distanceOf(part) {
-  const list = part.shapes.map((n) => compile(n, I));
+  const list = part.shapes.map((n) => compile(n, own(part)));
   return (x, y, z) => fold(list, x, y, z, Infinity);
 }
 
@@ -651,11 +756,41 @@ export function simplify({ verts, tris }, tol) {
 
 // ---- Off the page's thread -------------------------------------------------------------------------------------------
 
-// makeBuild in a worker (sculpt-worker.js): a figure takes seconds. A new run stops the one before (its promise never
-// settles), so only the latest recipe is made. Where module workers can't load, it runs on the page.
+// makeBuild with the parts made in a worker (sculpt-worker.js): a figure takes seconds. Parts are kept here by their
+// shapes and the cell, so a run makes only the parts that changed (a brush stroke remakes one part; moving a part,
+// none). A new run stops the one before (its promise never settles), so only the latest recipe is made. Where module
+// workers can't load, parts are made on the page.
 let worker = null, workerBusy = false, workerFailed = false, jobs = 0;
-export function makeBuildAsync(build, detail) {
-  if (typeof Worker === 'undefined' || workerFailed) return Promise.resolve(makeBuild(build, detail));
+const kept = new Map(); // key → {positions, notes}, the latest used last
+const KEEP = 300;
+const keyOf = (p, cell) => cell.toFixed(5) + JSON.stringify(p.shapes);
+
+// prefer: a finer detail to use where it's kept already (after a move or a brush stroke, the parts not changed come
+// back at once, at the detail they were). `whole`: every part came at `prefer`.
+export async function makeBuildAsync(build, detail, prefer = null) {
+  const cell = cellFor(build, detail), fine = prefer ? cellFor(build, prefer) : 0;
+  const keys = build.parts.map((p) => (fine && kept.has(keyOf(p, fine)) ? keyOf(p, fine) : keyOf(p, cell)));
+  const whole = Boolean(fine) && build.parts.every((p, i) => keys[i] === keyOf(p, fine));
+  const missing = [...new Map(build.parts.map((p, i) => [keys[i], p]).filter(([k]) => !kept.has(k))).entries()];
+  if (missing.length) {
+    const made = await partsElsewhere(missing.map(([, p]) => ({ name: p.name, shapes: p.shapes })), cell);
+    missing.forEach(([k], i) => kept.set(k, made[i]));
+  }
+  const notes = [];
+  const parts = build.parts.map((p, i) => {
+    const m = kept.get(keys[i]);
+    kept.delete(keys[i]); kept.set(keys[i], m);
+    notes.push(...m.notes.map((n) => n.replace(/^[^:]*?(?=( comes out|: nothing))/, p.name)));
+    return { name: p.name, color: p.color, positions: placed(m.positions, p) };
+  });
+  while (kept.size > KEEP) kept.delete(kept.keys().next().value);
+  notes.push(...fitNotes(build, parts.map((p) => p.positions)));
+  return { parts, notes, cell, whole };
+}
+
+function partsElsewhere(parts, cell) {
+  const here = () => parts.map((p) => makePart(p, cell));
+  if (typeof Worker === 'undefined' || workerFailed) return Promise.resolve(here());
   if (worker && workerBusy) { worker.terminate(); worker = null; }
   const id = ++jobs;
   return new Promise((resolve, reject) => {
@@ -663,7 +798,7 @@ export function makeBuildAsync(build, detail) {
       worker = worker || new Worker(new URL('./sculpt-worker.js', import.meta.url), { type: 'module' });
     } catch {
       workerFailed = true;
-      resolve(makeBuild(build, detail));
+      resolve(here());
       return;
     }
     workerBusy = true;
@@ -677,8 +812,8 @@ export function makeBuildAsync(build, detail) {
       workerFailed = true;
       workerBusy = false;
       worker = null;
-      try { resolve(makeBuild(build, detail)); } catch (err) { reject(err); }
+      try { resolve(here()); } catch (err) { reject(err); }
     };
-    worker.postMessage({ id, build, detail });
+    worker.postMessage({ id, parts, cell });
   });
 }

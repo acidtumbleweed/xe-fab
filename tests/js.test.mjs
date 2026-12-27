@@ -9,7 +9,7 @@ import { FACINGS as FACINGS_ALL, applyEdits, corners, edges, editSolid, flats, n
 import { build, lidForPrinting } from '../public/js/enclosure.js';
 import { indexMesh, meshBounds, meshVolume, readStl, write3mf, writeStl, crc32, zip } from '../public/js/files.js';
 import { readModel, splitBodies } from '../public/js/import.js';
-import { distanceOf, makeBuild, normalizeBuild, piecesOf, simplify, surface } from '../public/js/sculpt.js';
+import { cellFor, distanceOf, makeBuild, makeBuildAsync, movedPart, normalizeBuild, piecesOf, placing, simplify, strokeShape, surface } from '../public/js/sculpt.js';
 import { PRESETS, presetBuild, presetNotes } from '../public/js/presets.js';
 
 let passed = 0, failed = 0;
@@ -571,6 +571,58 @@ test('builds: the joint test has a row of five sockets for each joint size, a ba
   }
   assert.match(presetNotes('joints', { height: 140, process: 'resin' }), /S: 6\.0 mm balls, for the elbows and ankles; M: 6\.9 mm balls.*10 = 0\.10 mm, 15 = 0\.15 mm, 20 = 0\.20 mm, 25 = 0\.25 mm, 30 = 0\.30 mm/);
   assert.match(presetNotes('doll', { process: 'nylon', gap: 0.3 }), /gap of 0\.30 mm/);
+});
+
+test('builds: a part moved or turned (at, turn) is the same mesh in a new place, and the cell stays', async () => {
+  const shape = { name: 'Arm', shapes: [{ shape: 'box', size: [20, 6, 4], at: [10, 0, 2] }, { shape: 'sphere', r: 3, at: [20, 0, 2], blend: 1 }] };
+  const base = normalizeBuild({ detail: 'draft', parts: [shape, { name: 'Body', shapes: [{ shape: 'box', size: [8, 8, 8], at: [-12, 0, 4] }] }] }).build;
+  const a = await makeBuildAsync(base, 'draft');
+  // Turned 30° about z through (5, 1, 0), then moved: each point goes where the same turn and move take it.
+  const about = [5, 1, 0];
+  let part = movedPart(base.parts[0], { axis: 'z', angle: 30, about });
+  part = movedPart(part, { by: [0, 0, 3] });
+  part = movedPart(part, { axis: 'x', angle: -20, about: [0, 0, 5] });
+  const moved = normalizeBuild({ ...base, parts: [part, base.parts[1]] }).build;
+  assert.equal(cellFor(moved, 'draft'), cellFor(base, 'draft'));
+  const b = await makeBuildAsync(moved, 'preview', 'draft');
+  assert.ok(b.whole, 'every part comes from the kept meshes');
+  const R1 = placing.rot('z', 30), R2 = placing.rot('x', -20), P = a.parts[0].positions, Q = b.parts[0].positions;
+  assert.equal(P.length, Q.length);
+  let worst = 0;
+  for (let i = 0; i < P.length; i += 3) {
+    let p = [P[i] - about[0], P[i + 1] - about[1], P[i + 2] - about[2]];
+    p = placing.apply(R1, ...p).map((v, k) => v + about[k]);
+    p[2] += 3;
+    p = placing.apply(R2, p[0], p[1], p[2] - 5); p[2] += 5;
+    worst = Math.max(worst, Math.hypot(p[0] - Q[i], p[1] - Q[i + 1], p[2] - Q[i + 2]));
+  }
+  assert.ok(worst < 0.05, 'off by ' + worst);
+  assert.deepEqual(b.parts[1].positions, a.parts[1].positions);
+  // Moved back to where it was: no at or turn left.
+  assert.deepEqual(movedPart({ name: 'x', shapes: [], at: [1, 2, 3] }, { by: [-1, -2, -3] }), { name: 'x', shapes: [] });
+});
+
+test('builds: brush strokes stand out of (or sink into) the surface by their height, and close', () => {
+  const part = { name: 'Block', at: [5, 0, 0], turn: [0, 0, 90], shapes: [{ shape: 'box', size: [20, 20, 10], at: [0, 0, 5] }] };
+  // Across the top (z = 10 in the build), from the build's own coordinates.
+  const hits = [-6, -3, 0, 3, 6].map((x) => ({ point: [5 + x, 2, 10], normal: [0, 0, 1] }));
+  const clay = strokeShape(part, hits, { r: 1.5, strength: 0.5 });
+  const carve = strokeShape({ ...part, shapes: [...part.shapes, clay] }, hits, { r: 1.5, strength: 0.6, carve: true, mirror: true });
+  assert.equal(clay.name, 'Clay 1');
+  assert.equal(carve.name, 'Carve 2');
+  assert.equal(carve.op, 'cut');
+  assert.equal(carve.mirror, 'x');
+  for (const [node, top] of [[clay, 10.75], [carve, 10 - 0.9]]) {
+    const b = normalizeBuild({ detail: 'normal', parts: [{ ...part, shapes: [...part.shapes, { ...node, blend: 0 }] }] }).build;
+    const d = distanceOf(b.parts[0]);
+    // Straight above the stroke's middle, the surface is `top` high.
+    const z0 = node.op === 'cut' ? 8 : 10.2;
+    let lo = z0, hi = 13;
+    for (let k = 0; k < 40; k++) { const m = (lo + hi) / 2; if (d(5, 2, m) < 0) lo = m; else hi = m; }
+    assert.ok(Math.abs(lo - top) < 0.02, `${node.name}: top at ${lo}`);
+    const made = makeBuild(b, 'draft');
+    assert.equal(openEdgesIn(made.parts[0].positions), 0);
+  }
 });
 
 function concatAll(list) {

@@ -8,8 +8,9 @@ import { el } from './dom.js';
 const PALETTE = ['#5a9bdc', '#e8964a', '#6cc070', '#d06aa8', '#e3c44f', '#59c3c3', '#a98be0', '#e06b6b', '#9bb06b', '#c89670'];
 export const paletteColor = (i) => PALETTE[i % PALETTE.length];
 
-// footer: an element shown under the list (the model's edits).
-export function partsPanel(root, { onChange, onHighlight, onExport, footer }) {
+// footer: an element shown under the list (the model's edits). onSelect(i | -1): a part picked in the list (the view
+// selects it); onHighlight(i | -1): the pointer over a part's row.
+export function partsPanel(root, { onChange, onHighlight, onSelect, onExport, footer }) {
   let parts = [];    // [{name, color (from the file or null), size: [x, y, z], volume, triangles}]
   let settings = []; // [{name?, color?, hidden?}]
   let selected = -1;
@@ -47,7 +48,7 @@ export function partsPanel(root, { onChange, onHighlight, onExport, footer }) {
         } });
       const show = el('input', { type: 'checkbox', checked: !hidden(i), title: 'Show this part', 'aria-label': 'Show ' + nameOf(i),
         onchange: (e) => { if (e.target.checked) delete setting(i).hidden; else setting(i).hidden = true; changed(); draw(); } });
-      list.append(el('li', { class: 'part' + (hidden(i) ? ' off' : '') + (i === selected ? ' on' : ''), onmouseenter: () => onHighlight(i), onmouseleave: () => onHighlight(selected),
+      list.append(el('li', { class: 'part' + (hidden(i) ? ' off' : '') + (i === selected ? ' on' : ''), onmouseenter: () => onHighlight(i), onmouseleave: () => onHighlight(-1),
         onclick: (e) => { if (e.target === e.currentTarget || e.target.classList.contains('part-info')) select(i === selected ? -1 : i); } },
         el('div', { class: 'row' }, show, color, name,
           el('button', { type: 'button', class: 'button small', title: 'Show only this part', onclick: () => { parts.forEach((_, k) => { if (k === i) delete setting(k).hidden; else setting(k).hidden = true; }); changed(); draw(); } }, 'Only')),
@@ -61,21 +62,27 @@ export function partsPanel(root, { onChange, onHighlight, onExport, footer }) {
     if (footer) root.append(footer);
   }
 
-  function select(i) {
+  function select(i, quiet = false) {
     if (selected === i) return;
     selected = i;
-    for (const [k, li] of [...root.querySelectorAll('.part')].entries()) li.classList.toggle('on', k === i);
-    onHighlight(i);
+    for (const [k, li] of [...root.querySelectorAll('.part')].entries()) {
+      li.classList.toggle('on', k === i);
+      if (k === i && quiet) li.scrollIntoView({ block: 'nearest' });
+    }
+    if (!quiet) onSelect(i);
   }
 
   return {
     set(list, saved) {
       parts = list;
       settings = list.map((_, i) => ({ ...((saved || [])[i] || {}) }));
-      selected = -1;
+      if (selected >= list.length) selected = -1;
       draw();
     },
-    clear() { parts = []; settings = []; root.replaceChildren(); },
+    // The view picked a part (or none): shown in the list.
+    select: (i) => select(i, true),
+    selected: () => selected,
+    clear() { parts = []; settings = []; selected = -1; root.replaceChildren(); },
     nameOf, colorOf, hidden,
     count: () => parts.length,
   };

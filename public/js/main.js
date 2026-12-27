@@ -2,7 +2,8 @@
 // from its design on every change and saved a moment later; a model project shows the file it was made from, with
 // its edits (model-edits.js) made; a build project (figures, game pieces, kit parts) is made from its recipe of shapes
 // (sculpt.js; presets.js gives starting recipes), a coarse first look and then the recipe's own detail, and shown and
-// exported like a model's parts.
+// exported like a model's parts. Around the view: the tool rail (tools.js: select, move and turn with the gizmo,
+// brushes, measuring), the view cube (navigator.js), the panes (workspace.js), undo and redo of every change.
 
 import { api, get, post, remove } from './api.js';
 import { assistantPanel } from './assistant.js';
@@ -20,8 +21,11 @@ import { loadImage, sectionTile, sheet } from './pictures.js';
 import { STATUSES, orderForm } from './order-form.js';
 import { recipePanel } from './recipe-panel.js';
 import { PRESETS, PROCESSES, presetBuild, presetNotes, usualGap } from './presets.js';
-import { makeBuildAsync, normalizeBuild } from './sculpt.js';
+import { makeBuildAsync, movedPart, normalizeBuild, strokeShape } from './sculpt.js';
+import { tools, typing } from './tools.js';
+import { navigator } from './navigator.js';
 import { Viewer, smoothNormals } from './viewer.js';
+import { workspace } from './workspace.js';
 
 const DESKTOP = document.body.dataset.desktop === 'yes';
 const COLORS = { base: [0.33, 0.58, 0.86, 1], lid: [0.93, 0.6, 0.27, 1], board: [0.18, 0.55, 0.33, 1], model: [0.72, 0.74, 0.8, 1] };
@@ -43,17 +47,19 @@ let buildNotes = [];     // a build's: what normalizeBuild() changed and making 
 let buildRun = 0;
 let buildReady = Promise.resolve(); // settles when the recipe's own detail is made (exports wait for it)
 
+const ws = workspace();
 const viewer = new Viewer($('#view'));
-const form = designForm($('#design-panel'), { onChange: (d) => { rebuild(d); queueSave({ design: normalize(d).design }); } });
+const form = designForm($('#design-panel'), { onChange: (d) => { remember('form'); current.design = clone(normalize(d).design); rebuild(d); queueSave({ design: current.design }); } });
 const order = orderForm($('#order-panel'), {
   onChange: (part) => { queueSave(part); if (part.status) drawList(); },
   onCopy: async (text) => { await copy(text); toast('Order summary copied.'); },
 });
-const edits = editsPanel({ onChange: (list) => setEdits(list) });
-const recipe = recipePanel({ onChange: (raw) => useBuild(raw) });
+const edits = editsPanel({ onChange: (list) => { remember(); setEdits(list); } });
+const recipe = recipePanel({ onChange: (raw) => { remember(); useBuild(raw); } });
 const partsList = partsPanel($('#design-panel'), {
-  onChange: (settings) => { if (current) { current.parts = settings; queueSave({ parts: settings }); drawModel(); } },
-  onHighlight: (i) => highlight(i),
+  onChange: (settings) => { if (current) { remember('parts'); current.parts = settings; queueSave({ parts: settings }); drawModel(); } },
+  onHighlight: (i) => viewer.hovered(i >= 0 ? 'part:' + i : null),
+  onSelect: (i) => tool.select(i),
   onExport: (i, kind) => exportParts([i], kind),
   footer: el('div', {}, edits.root, recipe.root),
 });
@@ -65,23 +71,131 @@ const assistant = assistantPanel($('#assistant-panel'), {
   boards: () => Object.entries(BOARDS).filter(([key]) => key !== 'custom').map(([key, b]) => ({ key, ...b })),
   // What a reply changes ({design}, or {edits?, parts?: settings to change} for a model, or {edits, settings} from
   // state()), made → what checking it changed. state() is what Undo goes back to.
-  apply: async (change) => {
-    if (change.design) { const problems = useDesign(change.design); viewer.fit(); return problems; }
-    if (change.build) { const problems = await useBuild(change.build, change.settings || null, change.parts); viewer.fit(); return problems; }
-    if (change.settings || change.parts) setParts(change.settings, change.parts);
-    if (change.edits) await setEdits(change.edits);
-    return change.edits ? modelEdits.problems : [];
-  },
-  state: () => current?.kind === 'case'
-    ? { design: normalize(form.get()).design }
-    : current?.kind === 'build'
-      ? { build: JSON.parse(JSON.stringify(current.design)), settings: (current?.parts || []).map((s) => ({ ...s })) }
-      : { edits: (current?.edits || []).map((e) => ({ ...e })), settings: (current?.parts || []).map((s) => ({ ...s })) },
+  apply: async (change) => { remember(); const problems = await applyState(change); viewer.fit(true); return problems; },
+  state: () => stateNow(),
   // Pictures of the project as it is now, sent with each message (and to check a change): data: URLs.
   views: () => current?.kind === 'case' ? renders().then((r) => (r ? [r] : [])) : modelViews(),
   sections: (list) => modelSections(list),
   toast: (text, kind) => toast(text, kind),
 });
+
+const tool = tools(viewer, ws, {
+  kind: () => current?.kind || null,
+  count: () => (isParts(current) && model ? model.parts.length : 0),
+  mesh: (i) => 'part:' + i,
+  visible: (i) => !partsList.hidden(i),
+  nameOf: (i) => partsList.nameOf(i),
+  size: (i) => model?.parts[i]?.info.size || [0, 0, 0],
+  select: (i) => partsList.select(i),
+  moved: (i, change, matrix) => movePart(i, change, matrix),
+  painted: (i, stroke) => paintPart(i, stroke),
+  mirrorX: (i) => mirrorX(i),
+});
+const cube = navigator(viewer);
+cube.enable(false);
+
+// What a change made by the assistant, an undo or a redo puts back: {design} (a case), {build, settings?, parts?}, or
+// {edits?, settings?, parts?} (a model). → what checking it changed.
+async function applyState(change) {
+  if (change.design) return useDesign(change.design);
+  if (change.build) return useBuild(change.build, change.settings || null, change.parts);
+  if (change.settings || change.parts) setParts(change.settings, change.parts);
+  if (change.edits) await setEdits(change.edits);
+  return change.edits ? modelEdits.problems : [];
+}
+
+// The open project as it is now, for undo (and the assistant's Undo).
+function stateNow() {
+  if (current?.kind === 'case') return { design: JSON.parse(JSON.stringify(current.design)) };
+  const settings = (current?.parts || []).map((s) => ({ ...s }));
+  if (current?.kind === 'build') return { build: JSON.parse(JSON.stringify(current.design)), settings };
+  return { edits: (current?.edits || []).map((e) => JSON.parse(JSON.stringify(e))), settings };
+}
+
+// ---- Undo and redo: what the project was before each change (a burst of the same kind, such as typing in the
+// form or dragging a colour, counts once).
+const history = { past: [], future: [], key: '', at: 0 };
+
+function remember(key = '') {
+  if (!current) return;
+  const now = Date.now();
+  if (key && key === history.key && now - history.at < 1500) { history.at = now; return; }
+  history.key = key;
+  history.at = now;
+  history.past.push(stateNow());
+  if (history.past.length > 100) history.past.shift();
+  history.future = [];
+  undoButtons();
+}
+
+async function undo(back = true) {
+  const from = back ? history.past : history.future, to = back ? history.future : history.past;
+  if (!current || !from.length) return;
+  const state = from.pop();
+  to.push(stateNow());
+  history.key = '';
+  undoButtons();
+  await applyState(state);
+  ws.hint(back ? 'Undone.' : 'Done again.');
+}
+
+function undoButtons() {
+  $('#undo').disabled = !history.past.length;
+  $('#redo').disabled = !history.future.length;
+}
+$('#undo').addEventListener('click', () => undo(true));
+$('#redo').addEventListener('click', () => undo(false));
+
+// ---- The tools' changes
+
+const r2 = (v) => Math.round(v * 100) / 100;
+const clone = (v) => JSON.parse(JSON.stringify(v));
+
+// A part moved or turned with the gizmo (change in the view's coordinates; about = the point turned round): a build's
+// part gets a new at/turn (no shape changes, so nothing is made again), a model a move edit. Shown at once by `matrix`
+// until it's made.
+async function movePart(i, change, matrix) {
+  if (!model || !model.parts[i]) return;
+  remember();
+  model.parts[i].preview = matrix;
+  viewer.place('part:' + i, matrix);
+  const about = change.about && change.about.map((v, k) => v - model.offset[k]);
+  if (current.kind === 'build') {
+    const b = JSON.parse(JSON.stringify(current.design));
+    b.parts[i] = movedPart(b.parts[i], change.by ? change : { ...change, about });
+    await useBuild(b);
+  } else if (current.kind === 'model') {
+    const list = (current.edits || []).map((e) => ({ ...e }));
+    const last = list[list.length - 1], name = partsList.nameOf(i);
+    if (change.by && last && last.op === 'move' && last.part === i && !last.turn && !last.off) last.by = last.by.map((v, k) => r2(v + change.by[k]));
+    else if (change.by) list.push({ name: `Move ${name}`, op: 'move', part: i, by: change.by });
+    else list.push({ name: `Turn ${name}`, op: 'move', part: i, by: [0, 0, 0], turn: { axis: change.axis, angle: change.angle, about: about.map(r2) } });
+    await setEdits(list);
+  }
+}
+
+// A brush stroke on a build's part: a chain of balls along the surface (in the part's own frame), added and blended in,
+// or cut away; the balls sit `strength` of their size out of (or into) the surface.
+async function paintPart(i, s) {
+  if (current?.kind !== 'build' || !model) return;
+  const b = JSON.parse(JSON.stringify(current.design)), p = b.parts[i];
+  if (!p) return;
+  const o = model.offset;
+  const hits = s.points.map((q) => ({ point: q.local.map((v, k) => v - o[k]), normal: q.normal }));
+  const node = strokeShape(p, hits, s);
+  p.shapes.push(node);
+  remember();
+  ws.hint(`${node.name} added to ${p.name}; making it…`);
+  await useBuild(b);
+}
+
+// A build's part's mirror plane (its own x = 0) in the view, for the brush's second ring; null when it's turned.
+function mirrorX(i) {
+  const p = current?.kind === 'build' && current.design.parts[i];
+  if (!p || (p.turn && (p.turn[1] || p.turn[2]))) return null;
+  const away = viewer.meshes.get('part:' + i)?.offset || [0, 0, 0];
+  return (p.at ? p.at[0] : 0) + model.offset[0] + away[0];
+}
 
 // A build's facts for the assistant: the recipe, what checking and making it noticed, each part's bounds as made.
 function buildFacts() {
@@ -142,6 +256,7 @@ async function makeEdits() {
   const many = model.parts.length > 1;
   edits.set(list, problems, (i) => partsList.nameOf(i), model.parts.length);
   edits.busy(true);
+  busy('Making the changes…');
   const notes = [];
   await Promise.all(model.parts.map(async (part, i) => {
     const mine = list.filter((e) => e.part === i);
@@ -149,10 +264,12 @@ async function makeEdits() {
       const r = await applyEditsAsync(part.orig, mine);
       if (run !== editRun) return;
       part.raw = r.positions;
+      part.preview = null;
       notes.push(...r.notes.map((n) => (many ? partsList.nameOf(i) + ': ' : '') + n));
     } catch (err) {
       if (run !== editRun) return;
       part.raw = part.orig;
+      part.preview = null;
       notes.push(`${many ? partsList.nameOf(i) + ': ' : ''}the changes couldn't be made (${err.message}).`);
     }
     place(part);
@@ -160,6 +277,7 @@ async function makeEdits() {
   if (run !== editRun || !model) return;
   modelEdits.notes = notes;
   edits.busy(false);
+  busy('');
   edits.set(list, [...problems, ...notes], (i) => partsList.nameOf(i), model.parts.length);
   partsList.set(model.parts.map((part) => ({ name: part.name, color: part.color, ...part.info })), current.parts);
   drawModel();
@@ -216,7 +334,8 @@ function shownBounds() {
 function useDesign(raw) {
   if (!current || current.kind !== 'case') return [];
   const { design, problems } = normalize(raw);
-  form.set(design);
+  current.design = design;
+  form.set(clone(design)); // the form changes its design in place; current.design is what undo goes back from
   rebuild(design, problems);
   queueSave({ design });
   return problems;
@@ -243,9 +362,12 @@ async function useBuild(raw, settings = null, changes = null, save = true) {
   const show = (made, final) => {
     if (run !== buildRun || !current || current.id !== id) return;
     const all = meshBounds(concat(made.parts.map((p) => p.positions).filter((x) => x.length)));
-    const offset = all.min[0] === Infinity ? [0, 0, 0] : [-(all.min[0] + all.max[0]) / 2, -(all.min[1] + all.max[1]) / 2, -all.min[2]];
     const fresh = !model || model.parts.length !== made.parts.length;
-    model = { file: current.name, format: 'build', bytes: null, offset, parts: [], notes: [], middle: [0, 0, all.min[2] === Infinity ? 0 : (all.max[2] - all.min[2]) / 2], final };
+    // Centred on the grid when opened; after that it stays put, so a part moved doesn't move the others.
+    const same = model && model.format === 'build' && model.project === id;
+    const offset = same ? model.offset : all.min[0] === Infinity ? [0, 0, 0] : [-(all.min[0] + all.max[0]) / 2, -(all.min[1] + all.max[1]) / 2, -all.min[2]];
+    const middle = same ? model.middle : [0, 0, all.min[2] === Infinity ? 0 : (all.max[2] - all.min[2]) / 2];
+    model = { file: current.name, format: 'build', project: id, bytes: null, offset, parts: [], notes: [], middle, final };
     model.parts = made.parts.map((p) => ({ name: p.name, color: p.color || null, orig: p.positions, raw: p.positions }));
     model.parts.forEach((part) => { place(part); part.normals = smoothNormals(part.raw); });
     buildNotes = [...problems, ...made.notes];
@@ -261,24 +383,27 @@ async function useBuild(raw, settings = null, changes = null, save = true) {
     }
     partsList.set(model.parts.map((part) => ({ name: part.name, color: part.color, ...part.info })), current.parts);
     drawModel();
+    tool.refresh();
     if (fresh) viewer.fit();
   };
   const detail = build.detail || 'normal';
-  recipe.busy('Making a first look…');
+  busy('Making a first look…');
   let finished;
   buildReady = new Promise((ok) => { finished = ok; });
-  buildDraft = makeBuildAsync(build, 'preview').then((made) => {
-    show(made, false);
+  // The parts not changed come at their finished detail straight away; only what changed has a coarse first look.
+  buildDraft = makeBuildAsync(build, 'preview', detail).then((made) => {
+    show(made, made.whole);
     if (run !== buildRun) return;
-    recipe.busy(`First look shown; making the ${detail} mesh…`);
+    if (made.whole) { busy(''); finished(); return; }
+    busy(`Making the ${detail} mesh…`);
     makeBuildAsync(build, detail).then((fine) => {
       show(fine, true);
-      if (run === buildRun) recipe.busy('');
+      if (run === buildRun) busy('');
       finished();
-    }, (err) => { if (run === buildRun) { recipe.busy(''); toast('The ' + detail + ' mesh could not be made: ' + err.message, 'error'); } finished(); });
+    }, (err) => { if (run === buildRun) { busy(''); toast('The ' + detail + ' mesh could not be made: ' + err.message, 'error'); } finished(); });
   }, (err) => {
     if (run !== buildRun) return;
-    recipe.busy('');
+    busy('');
     showInfo([], ['It could not be made: ' + err.message]);
     finished();
   });
@@ -358,7 +483,10 @@ async function openProject(id) {
   document.body.classList.add('has-project');
   document.body.classList.toggle('is-model', isParts(p));
   document.body.classList.toggle('is-build', p.kind === 'build');
-  $('[data-tab=design]').textContent = isParts(p) ? 'Parts' : 'Design';
+  $('[data-tab=design]').lastChild.textContent = isParts(p) ? 'Parts' : 'Design';
+  history.past = []; history.future = []; history.key = '';
+  undoButtons();
+  tool.reset();
   order.set(p);
   viewer.clear();
   model = null;
@@ -369,7 +497,8 @@ async function openProject(id) {
   if (p.kind === 'case') {
     partsList.clear();
     const { design, problems } = normalize(p.design);
-    form.set(design);
+    current.design = design;
+    form.set(clone(design));
     rebuild(design, problems);
   } else if (p.kind === 'build') {
     form.set(null);
@@ -385,6 +514,8 @@ async function openProject(id) {
   viewer.fit();
   drawList();
   setTitle();
+  cube.enable(true);
+  tool.refresh();
 }
 
 // ---- Building and showing ----------------------------------------------------------------------------------------
@@ -449,8 +580,10 @@ function drawModel() {
   model.parts.forEach((part, i) => {
     const away = spread ? part.center.map((c, k) => (c - model.middle[k]) * 0.6) : [0, 0, 0];
     viewer.set('part:' + i, part.shown, rgba(partsList.colorOf(i)), away, part.normals);
+    viewer.place('part:' + i, part.preview || null);
     viewer.show('part:' + i, !partsList.hidden(i));
   });
+  meshStatus();
   for (const b of $$('[data-spread]')) b.setAttribute('aria-pressed', String((b.dataset.spread === 'apart') === spread));
   $('#stage-empty').hidden = true;
   const shown = model.parts.filter((_, i) => !partsList.hidden(i));
@@ -464,10 +597,18 @@ function drawModel() {
   showInfo([total], [...model.notes, ...modelEdits.problems, ...modelEdits.notes]);
 }
 
-// One part bright, the rest faint (-1 = all as they are).
-function highlight(i) {
-  if (!model) return;
-  model.parts.forEach((_, k) => viewer.color('part:' + k, rgba(partsList.colorOf(k), i < 0 || k === i ? 1 : 0.15)));
+// Triangles in the view, in the status bar.
+function meshStatus() {
+  let n = 0;
+  for (const m of viewer.meshes.values()) if (m.visible) n += m.count / 3;
+  ws.status('mesh', n ? `${Math.round(n).toLocaleString()} triangles` : '');
+}
+
+// Something being made: a chip in the view's corner (and the recipe's line).
+function busy(text) {
+  recipe.busy(text);
+  $('#busy').hidden = !text;
+  $('#busy-text').textContent = text || '';
 }
 
 function sizeOf(arrays) {
@@ -492,6 +633,7 @@ function showShapes() {
   viewer.set('board', shapes.board, COLORS.board);
   viewer.show('board', !print && $('#show-board').checked);
   viewer.show('lid', $('#show-lid').checked);
+  meshStatus();
   for (const b of $$('[data-layout]')) b.setAttribute('aria-pressed', String(b.dataset.layout === layout));
   $('#stage-empty').hidden = true;
 }
@@ -508,7 +650,34 @@ function showInfo(parts, notes) {
   );
 }
 
-for (const b of $$('[data-look]')) b.addEventListener('click', () => viewer.look(b.dataset.look));
+// ---- The view bar: display, orthographic, grid, framing
+function setMode(mode) {
+  viewer.setMode(mode);
+  store.set('xefab.mode', mode);
+  for (const b of $$('[data-mode]')) b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
+}
+function setOrtho(on) {
+  viewer.setOrtho(on);
+  store.set('xefab.ortho', on ? '1' : '0');
+  $('#ortho').setAttribute('aria-pressed', String(on));
+  ws.status('camera', on ? 'Orthographic' : 'Perspective');
+}
+function setGrid(on) {
+  viewer.setGridShown(on);
+  store.set('xefab.grid', on ? '1' : '0');
+  $('#grid').setAttribute('aria-pressed', String(on));
+}
+function frame() {
+  const i = tool.selected();
+  viewer.fit(true, i >= 0 && !partsList.hidden(i) ? (n) => n === 'part:' + i : null);
+}
+for (const b of $$('[data-mode]')) b.addEventListener('click', () => setMode(b.dataset.mode));
+$('#ortho').addEventListener('click', () => setOrtho(!viewer.ortho));
+$('#grid').addEventListener('click', () => setGrid(!viewer.showGrid));
+$('#fit').addEventListener('click', frame);
+setMode(store.get('xefab.mode', 'shaded'));
+setOrtho(store.get('xefab.ortho', '0') === '1');
+setGrid(store.get('xefab.grid', '1') === '1');
 for (const b of $$('[data-layout]')) b.addEventListener('click', () => {
   layout = b.dataset.layout;
   store.set('xefab.layout', layout);
@@ -567,6 +736,7 @@ $('#notes').addEventListener('input', (e) => queueSave({ notes: e.target.value }
 function setTitle() {
   const t = current ? `${current.name} — xe-fab` : 'xe-fab';
   document.title = t;
+  $('#doc-title').textContent = current ? current.name : '';
   if (window.phpxe) window.phpxe.window.setTitle(t).catch(() => {});
 }
 
@@ -639,6 +809,7 @@ function presetSize() {
 
 $('#new-case').addEventListener('click', openNewSheet);
 $('#new-case-2').addEventListener('click', openNewSheet);
+$('#open-file-2').addEventListener('click', () => openFile());
 $('#new-cancel').addEventListener('click', () => { $('#new-sheet').hidden = true; });
 $('#new-sheet').addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#new-sheet').hidden = true; });
 $('#new-form').addEventListener('submit', async (e) => {
@@ -696,8 +867,12 @@ $('#delete').addEventListener('click', async () => {
   }
   current = null;
   shapes = null;
+  model = null;
   viewer.clear();
-  document.body.classList.remove('has-project', 'is-model');
+  tool.reset();
+  cube.enable(false);
+  meshStatus();
+  document.body.classList.remove('has-project', 'is-model', 'is-build');
   assistant.open(null);
   $('#stage-empty').hidden = false;
   $('#stage-info').replaceChildren();
@@ -884,13 +1059,31 @@ function base64Bytes(b64) {
   return out;
 }
 
+const sheetOpen = () => !$('#new-sheet').hidden || !$('#help-sheet').hidden;
 document.addEventListener('keydown', (e) => {
-  if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+  if (e.altKey) return;
   const k = e.key.toLowerCase();
-  if (k === 'n') { e.preventDefault(); openNewSheet(); }
-  else if (k === 'o') { e.preventDefault(); openFile(); }
-  else if (k === 's') { e.preventDefault(); flushSave(); }
-  else if (k === 'e') { e.preventDefault(); exportAs('3mf'); }
+  if (e.ctrlKey || e.metaKey) {
+    if (k === 'n') { e.preventDefault(); openNewSheet(); }
+    else if (k === 'o') { e.preventDefault(); openFile(); }
+    else if (k === 's') { e.preventDefault(); flushSave(); }
+    else if (k === 'e') { e.preventDefault(); exportAs(e.shiftKey ? 'stl' : '3mf'); }
+    else if (k === '[') { e.preventDefault(); ws.toggle('library'); }
+    else if (k === ']') { e.preventDefault(); ws.toggle('panel'); }
+    else if (!typing(e) && !sheetOpen() && (k === 'z' || k === 'y')) { e.preventDefault(); undo(k === 'z' && !e.shiftKey); }
+    else if (!typing(e) && ['1', '3', '7'].includes(k)) { e.preventDefault(); viewer.look({ 1: 'back', 3: 'left', 7: 'bottom' }[k], true); }
+    return;
+  }
+  if (typing(e) || sheetOpen()) return;
+  if (e.key === '?') { e.preventDefault(); ws.help(true); }
+  else if (e.key === 'Tab' && document.activeElement === document.body) { e.preventDefault(); ws.focusMode(); }
+  else if (!current) return;
+  else if (k === 'f') frame();
+  else if (k === 'g') setGrid(!viewer.showGrid);
+  else if (k === 'o' || k === '5') setOrtho(!viewer.ortho);
+  else if (k === 'z') setMode({ shaded: 'wire', wire: 'xray', xray: 'shaded' }[viewer.mode]);
+  else if (k === '0') { viewer.look('iso', true); viewer.fit(true); }
+  else if (['1', '3', '7'].includes(k)) viewer.look({ 1: 'front', 3: 'right', 7: 'top' }[k], true);
 });
 
 // ---- Start ------------------------------------------------------------------------------------------------------------
