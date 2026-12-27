@@ -42,12 +42,16 @@ if ($body['task'] === 'edit') {
   if (!str_contains($text, 'sections you asked for')) {
     $reply("I'll check the back wall and the floor before cutting.\n```json\n{\"sections\": [{\"axis\": \"x\", \"at\": 0}, {\"axis\": \"z\", \"at\": 30}]}\n```"); return;
   }
+  $nut = str_contains($text, '- part 1 ');
+  $moveNut = $nut ? [['name' => 'Nut into the floor trap', 'part' => 1, 'op' => 'move', 'turn' => ['axis' => 'x', 'angle' => 90], 'by' => [0, -16.8, -27.2]]] : [];
+  $parts = $nut ? ['parts' => [['part' => 1, 'name' => '1/4-20 nut (hardware)'], ['part' => 0, 'name' => 'Camera case']]] : [];
   $reply("The nut pocket is in a boss on the back wall, so:\n\n- **Filled** the old pocket and its hole flush with the back.\n- **Added** a boss inside the floor and cut a 1/4\"-20 nut trap and screw hole from below.\n\nCheck the nut is 11.1 mm across the flats.\n```json\n" . json_encode(['edits' => [
     ['name' => 'Fill old nut pocket', 'part' => 0, 'op' => 'add', 'go' => 'in', 'shape' => 'circle', 'at' => [0, 19.5, 30], 'facing' => '+y', 'width' => 14, 'height' => 14, 'depth' => 6.5],
     ['name' => 'Floor boss', 'part' => 0, 'op' => 'add', 'shape' => 'circle', 'at' => [0, 0, 2], 'facing' => '+z', 'width' => 20, 'height' => 20, 'depth' => 6],
     ['name' => 'Tripod nut trap', 'part' => 0, 'op' => 'cut', 'shape' => 'hex', 'at' => [0, 0, 0], 'facing' => '-z', 'width' => 12.8, 'height' => 11.1, 'depth' => 6],
     ['name' => 'Tripod screw hole', 'part' => 0, 'op' => 'cut', 'shape' => 'circle', 'at' => [0, 0, 0], 'facing' => '-z', 'width' => 6.6, 'height' => 6.6, 'depth' => 8],
-  ]]) . "\n```"); return;
+    ...$moveNut,
+  ]] + $parts) . "\n```"); return;
 }
 if ($body['task'] === 'review' && str_contains($body['system'], 'checking your own edits')) { $reply('GOOD'); return; }
 if ($body['task'] === 'review') {

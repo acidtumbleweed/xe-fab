@@ -175,6 +175,9 @@ test('the assistant: the design or ideas in a reply come out of its json block',
     same([['axis' => 'x', 'at' => 2.5]], $look['sections']);
     $other = XeFab\Assistant::Reply(['text' => "It's done.\n```json\n{\"a\": 1}\n```"], false, 'chat');
     same([false, false, true], [isset($other['design']), isset($other['edits']), str_contains($other['note'], 'nothing changed')]);
+    // Part settings beside the edits: hidden, name, colour (anything else dropped).
+    $ps = XeFab\Assistant::Reply(['text' => "Hid the nut.\n```json\n{\"edits\": [], \"parts\": [{\"part\": 6, \"hidden\": true, \"name\": \"Nut\"}, {\"part\": 1, \"color\": \"red\"}, {\"part\": 2, \"color\": \"#AABBCC\"}]}\n```"], false, 'chat');
+    same([['part' => 6, 'hidden' => true, 'name' => 'Nut'], ['part' => 2, 'color' => '#aabbcc']], $ps['parts']);
     $only = XeFab\Assistant::Reply(['text' => "```json\n{\"a\": 1}\n```"], false, 'chat');
     same([true, true], [$only['error'], $only['retry']]);
     // All of the answer spent thinking: said plainly, kept out of later requests, asked again on a click.

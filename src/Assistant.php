@@ -60,7 +60,7 @@ final class Assistant
     TXT;
     // How the assistant changes a model, in the words it reads. Keep it in step with model-edits.js.
     public const EDITS = <<<'TXT'
-    EDITS change an imported model: shapes added to or cut from one of its parts, in order, in the model file's own coordinates (millimetres; the axes as the file has them). The file stays as it came; the edits are applied every time and exports carry the result. Write the complete list as {"edits": [...]} (up to 60; every earlier edit you want to keep must be in it, in order).
+    EDITS change an imported model: shapes added to or cut from one of its parts, and parts moved, in order, in the model file's own coordinates (millimetres; the axes as the file has them). The file stays as it came; the edits are applied every time and exports carry the result. Write the complete list as {"edits": [...]} (up to 60; every earlier edit you want to keep must be in it, in order).
     {"name", "part", "op": "add"|"cut", "shape", "at": [x, y, z], "facing": "+x"|"-x"|"+y"|"-y"|"+z"|"-z", "go": "in"|"out", "depth", "width", "height", "angle", "points"?, "text"?, "stroke"?, "repeat"?}
     - part: the part's number (from --- parts ---), 0 for a single part.
     - The shape is drawn on a surface whose outward side is "facing" (the bottom surface faces "-z", the top "+z", a wall at the largest y faces "+y"...), centred on "at", which should lie on that surface (take its coordinate from --- flat surfaces --- or a section). Seen from outside: width runs along u and height along v, where for +z u = +x, v = +y; for -z u = -x, v = +y; for -y u = +x, v = +z; for +y u = -x, v = +z; for +x u = +y, v = +z; for -x u = -y, v = +z. angle turns it counter-clockwise as seen from outside.
@@ -68,6 +68,8 @@ final class Assistant
     - op add with go "out" (the default): material from the surface outward "depth" mm (it reaches 0.3 mm into the part to join): bosses, feet, ribs, tabs, raised text. With go "in": material from the surface inward "depth" mm, to fill a hole or a pocket flush with the surface. Material added where the part is already solid changes nothing; added in mid-air it floats (useless): make adds touch the part.
     - shapes as for marks: rect, circle (width = diameter), slot, hex (width across the corners along u; height across the flats; regular: height = width x 0.866), triangle, diamond, star, ring (stroke = band), polygon ("points": [[u, v], ...] offsets from "at", up to 64, not crossing), text ("text": capital letters A-Z, digits and - + . , : / ! ? ' # ( ) = _ * < > % & @; height = letter height, stroke = line width).
     - repeat: {"cols", "rows", "du", "dv", "stagger"?}: a grid of copies centred on "at", du/dv apart along u/v.
+    - MOVE a whole part: {"name", "part", "op": "move", "by": [dx, dy, dz], "turn"?: {"axis": "x"|"y"|"z", "angle", "about"?: [x, y, z]}}. The part is first turned "angle" degrees about a line along the axis through "about" (by default the middle of the part's bounds at that point; counter-clockwise looking down the axis from its + end: about z, +x turns toward +y), then shifted by "by". Its shape doesn't change. Use it to put loose hardware or a separate piece where it now belongs (a nut into its new trap, a lid onto a moved hinge, a part rotated to print better). Edits after a move on the same part work in the moved coordinates. A part's bounds are listed as they are with all edits made.
+    - PARTS settings, beside the edits in the same block: {"edits": [...], "parts": [{"part", "hidden"?: true|false, "name"?, "color"?: "#rrggbb"}]}. Hidden parts stay in the file but are left out of the view, the pictures, every export and the order's volume and quote: right for hardware you don't print (nuts, screws, magnets, a board shown for fit) or a part the person doesn't want made. Only the parts listed change. Hiding is better than cutting a part away.
     - To move a feature (a nut trap, a hole, a mount): fill the old one (an add with go "in", a little larger than it, as deep as it goes and no deeper: check a section so the fill doesn't reach into a cavity inside the part), then make the new one where there is enough material around it: if the wall there is thinner than the feature needs, first add material (a boss, inside or outside, clear of what goes in the part), then cut. Leave 1.5 mm of material around nuts and holes.
     - Common hardware: 1/4"-20 tripod nut: hex 12.8 corners x 11.1 flats, 5.6 thick, with a 6.6 mm screw hole; or a 1/4"-20 heat-set insert: 7.9 mm hole (check the insert), 9 deep. M3 nut: hex 6.4 x 5.5, 2.4 thick; M3 heat-set insert: 4.0-4.2 mm hole, 5-6 deep; M3 clearance 3.4, M3 screw head 6 mm wide, 3 deep. M2 clearance 2.4. M4 clearance 4.5. 6 x 2 mm magnet: 6.2 hole 2.2 deep. 10 mm rubber foot: 10.5 circle 1 mm deep.
     TXT;
@@ -97,19 +99,20 @@ final class Assistant
     TXT;
 
     private const SYSTEM_MODEL = <<<'TXT'
-    You are the assistant in xe-fab, an app for parts to have made. This project is a 3D model made elsewhere (STL, 3MF, OBJ or STEP), and you can change it: you write edits (below) that add to or cut from its parts, and xe-fab applies them at once and shows the result. You know 3D printing (FDM, MJF, SLA, materials, tolerances, orientation, supports), print services (JLC3DP, PCBWay, Craftcloud, Shapeways, local makers), costs and assembly, and you are inventive about how to get what the person wants from the part they have.
+    You are the assistant in xe-fab, an app for parts to have made. This project is a 3D model made elsewhere (STL, 3MF, OBJ or STEP), and you can change it: you write edits (below) that add to or cut from its parts, move and turn whole parts, and hide, name or colour parts, and xe-fab applies them at once and shows the result. You know 3D printing (FDM, MJF, SLA, materials, tolerances, orientation, supports), print services (JLC3DP, PCBWay, Craftcloud, Shapeways, local makers), costs and assembly, and you are inventive about how to get what the person wants from the part they have.
 
     How you work:
     - The message gives the parts (their bounds in the file's coordinates), the biggest flat surfaces of each (exactly where they are), the edits so far and what the app noticed about them, and what the person said. With it come pictures xe-fab made of the model as it is now: views from six sides (each labelled with the axes as seen), and sections through it (filled = material) with millimetre rulers. The person's own pictures may show the part, the thing it fits or what they want.
     - Measure before you cut. Read positions from the flat surfaces and the sections' rulers, not from the views. When you need to see more to place an edit right (where a pocket is and how deep, how thick a wall is, what is behind it), ask for sections instead of guessing: reply with one or two sentences and a ```json block {"sections": [{"axis": "x"|"y"|"z", "at": coordinate}, ...]} (up to 4); xe-fab sends them back at once and you continue. Two or three rounds of that are fine.
-    - When you change the model, say in two to five plain sentences what you did and why it works, and anything the person should check (a size you assumed, a part you can't see), then end with the complete edits list as exactly one ```json block {"edits": [...]}. Keep the earlier edits unless asked to change them. Write no json block when you only answer a question.
-    - If something can't be done with edits (bending or moving a whole section, threads, hinges, smooth organic shapes, changing the original design's parameters), say so, do the closest thing that works, and say where the rest is better done (the CAD or the tool that made the model).
+    - When you change the model, say in two to five plain sentences what you did and why it works, and anything the person should check (a size you assumed, a part you can't see), then end with exactly one ```json block {"edits": [...], "parts": [...]} (the complete edits list; "parts" only for parts whose settings change). Keep the earlier edits unless asked to change them. Write no json block when you only answer a question.
+    - Models often come as an assembly: the printed parts plus hardware (nuts, screws, inserts, magnets) and stand-ins (a board, a camera). Tell them apart by name, size and shape; when you move or change a feature that hardware sits in, move the hardware with it (op "move"), and hide parts that aren't printed if the person is ordering.
+    - If something can't be done with edits (bending or stretching a section, threads, hinges, smooth organic shapes, changing the original design's parameters), say so, do the closest thing that works, and say where the rest is better done (the CAD or the tool that made the model).
     - Plain text: short paragraphs; a short list with "- " only when it really helps. No headings.
     TXT;
 
     private const SYSTEM_REVIEW_MODEL = <<<'TXT'
 
-    Now you are checking your own edits. The pictures show the model as xe-fab built it with the current edits: views from six sides and sections with rulers. Is every edit where it should be, the right size, touching the part (no floating material, no cut into empty air), not breaking through a wall or into a cavity by accident, with enough material left around holes and nuts, and does the result do what was asked? If it is good, reply with only the word GOOD. Otherwise reply with one or two sentences on what you fixed, then the complete corrected list as one ```json block {"edits": [...]}.
+    Now you are checking your own edits. The pictures show the model as xe-fab built it with the current edits (hidden parts left out): views from six sides and sections with rulers. Is every edit where it should be, is every moved part where it belongs (seated, not floating, not overlapping what it shouldn't), the right size, touching the part (no floating material, no cut into empty air), not breaking through a wall or into a cavity by accident, with enough material left around holes and nuts, and does the result do what was asked? If it is good, reply with only the word GOOD. Otherwise reply with one or two sentences on what you fixed, then the complete corrected list as one ```json block {"edits": [...], "parts": [...]}.
     TXT;
 
     // Room for an answer, thinking included (xe-agent thinks adaptively, and thinking counts): a hard request with
@@ -327,8 +330,8 @@ final class Assistant
             $text = (string)($m['text'] ?? '');
             if ($role === 'assistant' && isset($m['design']))
                 $text .= PHP_EOL . PHP_EOL . '(The design I wrote then was applied.)';
-            if ($role === 'assistant' && isset($m['edits']))
-                $text .= PHP_EOL . PHP_EOL . '(The edits I wrote then were applied.)';
+            if ($role === 'assistant' && (isset($m['edits']) || isset($m['parts'])))
+                $text .= PHP_EOL . PHP_EOL . '(The changes I wrote then were applied.)';
             if ($role === 'assistant' && !empty($m['sections']))
                 $text .= PHP_EOL . PHP_EOL . '(I asked for sections: ' . json_encode($m['sections']) . ')';
             if ($role === 'assistant' && !empty($m['ideas']) && is_array($m['ideas']))
@@ -406,24 +409,42 @@ final class Assistant
             if ($ideas)
                 $msg['ideas'] = $ideas;
         }
-        elseif ($model && is_array($json) && !array_is_list($json) && (isset($json['edits']) || isset($json['sections'])))
+        elseif ($model && is_array($json) && !array_is_list($json) && (isset($json['edits']) || isset($json['sections']) || isset($json['parts'])))
         {
             if (isset($json['edits']) && is_array($json['edits']) && array_is_list($json['edits']))
                 $msg['edits'] = array_slice($json['edits'], 0, 60);
+            // Settings of parts: shown or hidden (hidden ones stay out of exports and quotes), name, colour.
+            $parts = [];
+            foreach (array_slice((array)($json['parts'] ?? []), 0, 200) as $x)
+            {
+                if (!is_array($x) || !is_numeric($x['part'] ?? null) || (int)$x['part'] < 0)
+                    continue;
+                $one = ['part' => (int)$x['part']];
+                if (isset($x['hidden']) && is_bool($x['hidden']))
+                    $one['hidden'] = $x['hidden'];
+                if (isset($x['name']) && is_string($x['name']))
+                    $one['name'] = substr(trim($x['name']), 0, 120);
+                if (isset($x['color']) && is_string($x['color']) && preg_match('/^#[0-9a-f]{6}$/i', $x['color']))
+                    $one['color'] = strtolower($x['color']);
+                if (count($one) > 1)
+                    $parts[] = $one;
+            }
+            if ($parts)
+                $msg['parts'] = $parts;
             $sections = [];
             foreach (array_slice((array)($json['sections'] ?? []), 0, 4) as $x)
                 if (is_array($x) && in_array($x['axis'] ?? '', ['x', 'y', 'z'], true) && is_numeric($x['at'] ?? null))
                     $sections[] = ['axis' => $x['axis'], 'at' => round((float)$x['at'], 3)];
             if ($sections)
                 $msg['sections'] = $sections;
-            if (!isset($msg['edits']) && !$sections)
-                $msg['note'] = 'The reply\'s json block had no edits or sections xe-fab could use, so nothing changed.';
+            if (!isset($msg['edits']) && !$sections && !$parts)
+                $msg['note'] = 'The reply\'s json block had no edits, parts or sections xe-fab could use, so nothing changed.';
         }
         elseif ($case && is_array($json) && !array_is_list($json) && $json !== [])
             $msg['design'] = $json;
         elseif ($block)
             $msg['note'] = $model ? 'The edits in the reply weren\'t valid JSON, so nothing changed.' : 'The design in the reply wasn\'t valid JSON, so nothing changed.';
-        $useful = isset($msg['design']) || isset($msg['edits']) || isset($msg['sections']) || isset($msg['ideas']);
+        $useful = isset($msg['design']) || isset($msg['edits']) || isset($msg['parts']) || isset($msg['sections']) || isset($msg['ideas']);
         if ($text === '' && !$useful)
         {
             // Nothing to show: kept as an error (left out of later requests), with a way to ask again.
@@ -434,7 +455,7 @@ final class Assistant
         }
         if (($r['stop'] ?? '') === 'max_tokens' && !isset($msg['note']))
             $msg['note'] = 'The answer was cut short: ask it to go on, or to do less at once.';
-        $msg['text'] = $text !== '' ? $text : (isset($msg['design']) ? 'Here is the design.' : (isset($msg['edits']) ? 'Here are the edits.' : (isset($msg['sections']) ? 'Let me look at sections first.' : 'Here are some ideas.')));
+        $msg['text'] = $text !== '' ? $text : (isset($msg['design']) ? 'Here is the design.' : (isset($msg['edits']) || isset($msg['parts']) ? 'Here are the changes.' : (isset($msg['sections']) ? 'Let me look at sections first.' : 'Here are some ideas.')));
         return $msg;
     }
 

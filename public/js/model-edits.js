@@ -5,6 +5,8 @@
 //
 // An edit: {name, part, op: "add" | "cut", shape, at: [x, y, z], facing: "+x" | "-x" | "+y" | "-y" | "+z" | "-z",
 //           go: "in" | "out", depth, width, height, angle, points?, text?, stroke?, repeat?}
+//      or:  {name, part, op: "move", by: [dx, dy, dz], turn?: {axis: "x" | "y" | "z", angle, about?: [x, y, z]}}
+//           (the whole part turned about a line through `about`, by default its middle, then shifted `by`)
 // The shape (as for marks: rect, circle, slot, hex, ...) is drawn on a surface whose outward side is `facing`, centred
 // on `at`, seen from outside (u to the right, v up as you look at that side; for ±z, v = +y), and pushed `depth` mm
 // in (into the part) or out (away from it). A cut goes in (a hole, a pocket); an add goes out (a boss, a foot) or in
@@ -14,7 +16,7 @@ import { Solid, Vec, fromTriangles, unionAll } from './csg.js';
 import { MARK_SHAPES, TEXT_CHARS, extrude, outline, textQuads } from './marks.js';
 import { meshBounds } from './files.js';
 
-export const EDIT_OPS = ['add', 'cut'];
+export const EDIT_OPS = ['add', 'cut', 'move'];
 export const FACINGS = ['+x', '-x', '+y', '-y', '+z', '-z'];
 const MAX_EDITS = 60, MAX_SHAPES = 400, MAX_LETTERS = 120;
 const OVER = 0.3; // how far a cut starts outside its surface, and an add reaches into the part, so they meet cleanly
@@ -46,12 +48,29 @@ export function normalizeEdits(raw, parts = 1) {
   for (const [i, e] of list.slice(0, MAX_EDITS).entries()) {
     if (!e || typeof e !== 'object') { problems.push(`Edit ${i + 1} isn't an object: left out.`); continue; }
     const name = String(e.name || `Edit ${i + 1}`).slice(0, 80);
+    if (e.op === 'move') {
+      const part = Number.isInteger(Number(e.part)) && Number(e.part) >= 0 && Number(e.part) < parts ? Number(e.part) : null;
+      if (part === null) { problems.push(`${name}: there is no part ${e.part} to move: left out.`); continue; }
+      const vec = (v) => (Array.isArray(v) && v.length === 3 && v.every((n) => Number.isFinite(Number(n))) ? v.map((n) => round(num(n, -5000, 5000, 0))) : null);
+      const out = { name, part, op: 'move', by: vec(e.by) || [0, 0, 0] };
+      if (e.by !== undefined && !vec(e.by)) problems.push(`${name}: "by" must be [dx, dy, dz].`);
+      const t = e.turn;
+      if (t && typeof t === 'object' && Number(t.angle)) {
+        if (!['x', 'y', 'z'].includes(t.axis)) problems.push(`${name}: a turn's axis is x, y or z; it turns about z.`);
+        out.turn = { axis: ['x', 'y', 'z'].includes(t.axis) ? t.axis : 'z', angle: round(num(t.angle, -360, 360, 0)) };
+        if (vec(t.about)) out.turn.about = vec(t.about);
+      }
+      if (!out.turn && out.by.every((n) => n === 0)) { problems.push(`${name}: it doesn't move anything: left out.`); continue; }
+      if (e.off) out.off = true;
+      edits.push(out);
+      continue;
+    }
     const at = Array.isArray(e.at) && e.at.length === 3 && e.at.every((n) => Number.isFinite(Number(n))) ? e.at.map((n) => round(num(n, -5000, 5000, 0))) : null;
     if (!at) { problems.push(`${name}: "at" must be [x, y, z]: left out.`); continue; }
     const part = Number.isInteger(Number(e.part)) && Number(e.part) >= 0 && Number(e.part) < parts ? Number(e.part) : 0;
     if (e.part !== undefined && part !== Number(e.part)) problems.push(`${name}: there is no part ${e.part}; it goes on part 0.`);
     const op = EDIT_OPS.includes(e.op) ? e.op : 'cut';
-    if (e.op !== undefined && op !== e.op) problems.push(`${name}: op must be add or cut.`);
+    if (e.op !== undefined && op !== e.op) problems.push(`${name}: op must be add, cut or move.`);
     const facing = FACINGS.includes(e.facing) ? e.facing : '+z';
     if (e.facing !== undefined && facing !== e.facing) problems.push(`${name}: facing must be one of ${FACINGS.join(', ')}.`);
     let shape = MARK_SHAPES.includes(e.shape) ? e.shape : 'rect';
@@ -142,20 +161,26 @@ export function applyEdits(positions, edits) {
   if (!edits.length) return { positions, notes: [], changed: false };
   const notes = [];
   for (let attempt = 0; attempt < 4; attempt++) {
-    let solid = fromTriangles(positions);
-    let volume = solid.volume();
+    // Moves before the first add or cut change only where the triangles are; the mesh itself is left as it came.
+    let pos = positions, solid = null, volume = 0;
     const found = [];
     for (const [k, e] of edits.entries()) {
+      if (e.op === 'move') {
+        const f = mover(e, solid ? solid.bounds() : meshBounds(pos));
+        if (solid) solid = solid.map((v) => { const [x, y, z] = f(v.x, v.y, v.z); return new Vec(x, y, z); });
+        else pos = movePositions(pos, f);
+        continue;
+      }
+      if (!solid) { solid = fromTriangles(pos); volume = solid.volume(); }
       const nudge = attempt ? 0.0031 * (((k + 3 * attempt) % 7) + 1) : 0;
       const tool = editSolid(e, nudge);
-      let next;
-      if (e.op === 'cut') next = solid.subtractLocal(tool);
-      else next = solid.unionLocal(tool);
+      const next = e.op === 'cut' ? solid.subtractLocal(tool) : solid.unionLocal(tool);
       const v = next.volume();
       if (Math.abs(v - volume) < 1e-3) found.push(`${e.name}: it doesn't ${e.op === 'cut' ? 'cut into' : 'add to'} the part (it misses it, or the space is already ${e.op === 'cut' ? 'empty' : 'solid'}).`);
       solid = next;
       volume = v;
     }
+    if (!solid) return { positions: pos, notes: found, changed: true };
     if (solid.openEdges() === 0 || attempt === 3) {
       if (solid.openEdges() !== 0) found.push('The edited part has a few tiny gaps in its mesh: move edits off the part\'s edges and faces a little, or check it in the slicer before ordering.');
       notes.push(...found);
@@ -163,6 +188,27 @@ export function applyEdits(positions, edits) {
     }
   }
   return { positions, notes, changed: false };
+}
+
+// A move as a function of a point: turned about its axis through `about` (by default the middle of `b`), then shifted.
+function mover(e, b) {
+  const [dx, dy, dz] = e.by;
+  if (!e.turn) return (x, y, z) => [x + dx, y + dy, z + dz];
+  const c = e.turn.about || [0, 1, 2].map((k) => (b.min[k] + b.max[k]) / 2);
+  const a = (e.turn.angle * Math.PI) / 180, co = Math.cos(a), si = Math.sin(a);
+  const [i, j] = { x: [1, 2], y: [2, 0], z: [0, 1] }[e.turn.axis]; // counter-clockwise looking down the axis from its + end
+  return (x, y, z) => {
+    const p = [x - c[0], y - c[1], z - c[2]];
+    const pi = p[i] * co - p[j] * si, pj = p[i] * si + p[j] * co;
+    p[i] = pi; p[j] = pj;
+    return [p[0] + c[0] + dx, p[1] + c[1] + dy, p[2] + c[2] + dz];
+  };
+}
+
+function movePositions(pos, f) {
+  const out = new Float32Array(pos.length);
+  for (let i = 0; i < pos.length; i += 3) { const [x, y, z] = f(pos[i], pos[i + 1], pos[i + 2]); out[i] = x; out[i + 1] = y; out[i + 2] = z; }
+  return out;
 }
 
 // The flat areas of a part, biggest first: where its surfaces are, exactly, for placing edits. → [{facing, at, area,

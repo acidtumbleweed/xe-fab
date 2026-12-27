@@ -84,10 +84,12 @@ it (an "external references" assembly) has no shapes of its own, and xe-fab does
 a zip): export the assembly as one file from CAD.
 
 - **Changes** (Parts tab, for a model): shapes added to or cut from its parts at exact coordinates in the file's own
-  millimetres: fills, bosses, feet, holes, pockets, nut traps, slots, text. The assistant writes them; each is listed
+  millimetres: fills, bosses, feet, holes, pockets, nut traps, slots, text; and whole parts moved and turned (a loose
+  nut into its new trap). The assistant writes them, and can also hide, name and colour parts (hidden ones, such as
+  hardware you won't print, are left out of exports and quotes); each change is listed
   in plain words, can be switched off (to compare) or removed, and all of them can be edited as JSON. The file stays as
   it came; the changes are made again each time it's opened (in a worker: a big part takes a moment), and exports
-  carry them. They work on the mesh, so they suit adding and cutting, not reshaping a part: for that, change it in the
+  carry them. They work on the mesh, so they suit adding, cutting and moving, not reshaping a part: for that, change it in the
   CAD (or the tool) that made it.
 
 ## The assistant

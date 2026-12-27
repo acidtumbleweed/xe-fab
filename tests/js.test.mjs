@@ -333,6 +333,20 @@ test('model edits: the local boolean matches the classic one, without splitting 
   }
 });
 
+test('model edits: a move turns and shifts a whole part exactly, and later edits work where it went', () => {
+  const nut = box(-5, -2, 0, 5, 2, 3).watertight();
+  const r = normalizeEdits([{ op: 'move', part: 0, by: [10, 0, -5], turn: { axis: 'z', angle: 90 } }, { op: 'move', part: 4 }, { op: 'move', part: 0 }], 1);
+  assert.equal(r.edits.length, 1);
+  assert.equal(r.problems.length, 2);
+  const out = applyEdits(nut, r.edits);
+  const b = meshBounds(out.positions);
+  [[8, -5, -5], [12, 5, -2]].forEach((want, k) => want.forEach((n, j) => assert.ok(Math.abs((k ? b.max : b.min)[j] - n) < 1e-4)));
+  assert.equal(out.positions.length, nut.length, 'the mesh is moved, not rebuilt');
+  const cut = applyEdits(nut, normalizeEdits([{ op: 'move', part: 0, by: [0, 0, 10] }, { op: 'cut', shape: 'circle', at: [0, 0, 13], facing: '+z', width: 2, depth: 5 }]).edits);
+  assert.ok(meshVolume(cut.positions) < meshVolume(nut) - 2 && cut.notes.length === 0);
+  assert.equal(fromTriangles(cut.positions).openEdges(), 0);
+});
+
 test('model edits: flat surfaces and sections say where the part is', () => {
   const pos = box(-10, -5, 0, 10, 5, 4).subtract(box(-2, -2, 3, 2, 2, 5)).watertight();
   const f = flats(pos);

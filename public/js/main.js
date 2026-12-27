@@ -53,13 +53,17 @@ const assistant = assistantPanel($('#assistant-panel'), {
   project: () => current,
   facts: () => current?.kind === 'case' ? { design: normalize(form.get()).design, problems: caseNotes } : modelFacts(),
   boards: () => Object.entries(BOARDS).filter(([key]) => key !== 'custom').map(([key, b]) => ({ key, ...b })),
-  // What a reply changes ({design} or {edits}), made → what checking it changed. state() is what Undo goes back to.
+  // What a reply changes ({design}, or {edits?, parts?: settings to change} for a model, or {edits, settings} from
+  // state()), made → what checking it changed. state() is what Undo goes back to.
   apply: async (change) => {
     if (change.design) { const problems = useDesign(change.design); viewer.fit(); return problems; }
-    if (change.edits) { await setEdits(change.edits); return modelEdits.problems; }
-    return [];
+    if (change.settings || change.parts) setParts(change.settings, change.parts);
+    if (change.edits) await setEdits(change.edits);
+    return change.edits ? modelEdits.problems : [];
   },
-  state: () => current?.kind === 'case' ? { design: normalize(form.get()).design } : { edits: (current?.edits || []).map((e) => ({ ...e })) },
+  state: () => current?.kind === 'case'
+    ? { design: normalize(form.get()).design }
+    : { edits: (current?.edits || []).map((e) => ({ ...e })), settings: (current?.parts || []).map((s) => ({ ...s })) },
   // Pictures of the project as it is now, sent with each message (and to check a change): data: URLs.
   views: () => current?.kind === 'case' ? renders().then((r) => (r ? [r] : [])) : modelViews(),
   sections: (list) => modelSections(list),
@@ -77,6 +81,23 @@ function modelFacts() {
     edits: current.edits || [],
     problems: [...modelEdits.problems, ...modelEdits.notes],
   };
+}
+
+// Parts' settings from the assistant: all of them (an undo) or some changed ([{part, hidden?, name?, color?}]).
+function setParts(all, changes) {
+  if (!current || current.kind !== 'model' || !model) return;
+  const settings = all ? all.map((s) => ({ ...s })) : model.parts.map((_, i) => ({ ...((current.parts || [])[i] || {}) }));
+  for (const c of changes || []) {
+    if (!Number.isInteger(c.part) || c.part < 0 || c.part >= model.parts.length) continue;
+    const s = settings[c.part];
+    if (c.hidden === true) s.hidden = true; else if (c.hidden === false) delete s.hidden;
+    if (typeof c.name === 'string') { if (c.name.trim()) s.name = c.name.trim().slice(0, 120); else delete s.name; }
+    if (typeof c.color === 'string' && /^#[0-9a-f]{6}$/i.test(c.color)) s.color = c.color.toLowerCase();
+  }
+  current.parts = settings;
+  queueSave({ parts: settings });
+  partsList.set(model.parts.map((part) => ({ name: part.name, color: part.color, ...part.info })), settings);
+  drawModel();
 }
 
 // The model's edits changed (by the panel, the assistant or an undo): saved, and made again. → when they're made.

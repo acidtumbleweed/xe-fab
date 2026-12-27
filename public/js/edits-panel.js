@@ -10,6 +10,12 @@ export function editsPanel({ onChange }) {
   let edits = [], notes = [], busy = false, partName = (i) => `part ${i}`;
 
   function describe(e) {
+    if (e.op === 'move') {
+      const bits = [];
+      if (e.turn) bits.push(`turned ${e.turn.angle}° about ${e.turn.axis}${e.turn.about ? ` through (${e.turn.about.join(', ')})` : ''}`);
+      if (e.by.some((n) => n)) bits.push(`moved by (${e.by.map((n) => +n.toFixed(2)).join(', ')})`);
+      return 'the whole part ' + bits.join(', then ');
+    }
     const size = e.shape === 'text' ? `"${e.text}" ${e.height} mm` : e.shape === 'circle' ? `⌀${e.width}` : `${e.width} × ${e.height}`;
     const where = `(${e.at.map((n) => +n.toFixed(2)).join(', ')})`;
     const what = e.op === 'cut' ? `cut ${e.depth} deep into the ${AXIS[e.facing]} side` : e.go === 'in' ? `filled ${e.depth} in from the ${AXIS[e.facing]} side` : `added ${e.depth} out of the ${AXIS[e.facing]} side`;
@@ -32,14 +38,14 @@ export function editsPanel({ onChange }) {
     root.replaceChildren(
       el('h3', {}, 'Changes'),
       el('p', { class: 'muted small' }, edits.length
-        ? 'Shapes added to or cut from the parts, in this order. The file stays as it came; exports carry the changes.'
-        : 'None. Ask the assistant to change the model (move a mount, fill a hole, add a boss, engrave a name), or write edits as JSON.'),
+        ? 'Shapes added to or cut from the parts and parts moved, in this order. The file stays as it came; exports carry the changes.'
+        : 'None. Ask the assistant to change the model (move a mount, fill a hole, add a boss, move a part, engrave a name), or write edits as JSON.'),
       ...(busy ? [el('p', { class: 'muted small' }, el('span', { class: 'spinner', 'aria-hidden': 'true' }), ' Making the changes…')] : []),
       el('ul', { class: 'edit-list' }, ...edits.map((e, i) => el('li', { class: 'edit' + (e.off ? ' off' : '') },
         el('input', { type: 'checkbox', checked: !e.off, title: 'Make this change (untick to see the part without it)', 'aria-label': 'Make ' + e.name,
           onchange: (ev) => { const list = edits.map((x) => ({ ...x })); if (ev.target.checked) delete list[i].off; else list[i].off = true; onChange(list); } }),
         el('div', { class: 'edit-text' },
-          el('strong', {}, e.name), ' ', el('span', { class: 'badge' }, e.op === 'cut' ? 'cut' : 'add'),
+          el('strong', {}, e.name), ' ', el('span', { class: 'badge' }, e.op),
           el('div', { class: 'muted small' }, (partName.count > 1 ? partName(e.part) + ': ' : '') + describe(e))),
         el('button', { type: 'button', class: 'button small icon', title: 'Remove this change', 'aria-label': 'Remove ' + e.name, onclick: () => onChange(edits.filter((_, k) => k !== i)) }, '×')))),
       ...notes.map((n) => el('p', { class: 'note small' }, n)),

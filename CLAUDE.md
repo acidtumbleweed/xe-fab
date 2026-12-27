@@ -31,7 +31,8 @@ build/ by `composer build`), plain ES modules in public/js (no build step, no pa
   `parts` ([{name?, color?, hidden?}] by index, `Projects::Parts`), reset when the file changes. `parts-panel.js` = the
   Parts tab; main.js draws a model as `part:<i>` meshes.
 - **Model edits** (`model-edits.js`): {op add|cut, shape (marks' outlines), at [x,y,z] in the FILE's coordinates,
-  facing ±x/±y/±z (outward side; u/v frames as marks' placer), go in|out, depth, repeat, off?}; `normalizeEdits` is the
+  facing ±x/±y/±z (outward side; u/v frames as marks' placer), go in|out, depth, repeat, off?}, or {op move, part, by,
+  turn? {axis, angle, about?}} (a whole part; moves before the first add/cut only move the triangles); `normalizeEdits` is the
   checker, `applyEdits` makes them in order with `subtractLocal`/`unionLocal` (csg.js: faces away from the tool pass
   through untouched; plain BSP ops split a dense mesh's every face and leave slivers), rebuilding with micron nudges
   when not closed. Run in `edits-worker.js` (module worker; falls back to the page). main.js: part.orig (file) → raw
@@ -50,7 +51,8 @@ build/ by `composer build`), plain ES modules in public/js (no build step, no pa
   `assistant.js` (pictures shrunk to 1568 px JPEG, apply via host → normalize, Undo, review loop with `renders()` in
   main.js: four views in one JPEG). Test without xe-agent: `tests/fake-agent.php` (how to start it at its top; advert in
   `$XDG_RUNTIME_DIR/phpxe-desktop/services/com.acidtumbleweed.xeagent.json` with "paths": ["/v1/"], `X-Phpxe-Secret`).
-  Models: task `edit` with `SYSTEM_MODEL` + `EDITS`; replies carry {"edits"} or {"sections"} (assistant.js draws and
+  Models: task `edit` with `SYSTEM_MODEL` + `EDITS`; replies carry {"edits", "parts"?: settings hidden/name/color,
+  made by main.js `setParts`} or {"sections"} (assistant.js draws and
   sends those back as a `look` message, 3 rounds at most). The page's views go with each request (`views`, not kept).
   xe-agent thinks adaptively and thinking counts against max_tokens: keep `Assistant::ROOM` generous (a small cap
   gives empty answers). Empty or failed answers are `error` + `retry` (left out of later turns); mode `again` drops

@@ -211,7 +211,18 @@ export function assistantPanel(root, host) {
   }
 
   // What a message changes, if anything: {design} or {edits}.
-  const changeOf = (m) => (m.design ? { design: m.design } : m.edits ? { edits: m.edits } : null);
+  const changeOf = (m) => (m.design ? { design: m.design } : m.edits || m.parts ? { ...(m.edits ? { edits: m.edits } : {}), ...(m.parts ? { parts: m.parts } : {}) } : null);
+  const badge = (m) => {
+    if (m.review) return 'Corrected';
+    if (m.design) return 'Design';
+    const bits = [];
+    if (m.edits) bits.push(`${m.edits.length} ${m.edits.length === 1 ? 'edit' : 'edits'}`);
+    const hid = (m.parts || []).filter((p) => p.hidden === true).length, shown = (m.parts || []).filter((p) => p.hidden === false).length;
+    if (hid) bits.push(`${hid} ${hid === 1 ? 'part' : 'parts'} hidden`);
+    if (shown) bits.push(`${shown} shown`);
+    if (m.parts && !hid && !shown) bits.push('parts renamed');
+    return bits.join(', ');
+  };
 
   function message(m) {
     const box = el('div', { class: `msg ${m.role}${m.error ? ' error' : ''}${m.review ? ' review' : ''}${m.auto ? ' auto' : ''}` });
@@ -223,13 +234,13 @@ export function assistantPanel(root, host) {
     const change = changeOf(m);
     if (change) {
       const applied = undo.has(m.id) && !undone.has(m.id);
-      const row = el('div', { class: 'row msg-actions' }, el('span', { class: 'badge ready' }, m.review ? 'Corrected' : m.design ? 'Design' : `${m.edits.length} ${m.edits.length === 1 ? 'edit' : 'edits'}`));
+      const row = el('div', { class: 'row msg-actions' }, el('span', { class: 'badge ready' }, badge(m)));
       if (undo.has(m.id)) {
         row.append(applied
           ? el('button', { type: 'button', class: 'button small', disabled: busy, onclick: async () => { await host.apply(undo.get(m.id)); undone.add(m.id); draw(); } }, 'Undo')
           : el('button', { type: 'button', class: 'button small', disabled: busy, onclick: async () => { await host.apply(change); undone.delete(m.id); draw(); } }, 'Apply again'));
       } else {
-        row.append(el('button', { type: 'button', class: 'button small', disabled: busy, title: m.design ? 'Use this design again' : 'Use these edits again', onclick: async () => { undo.set(m.id, host.state()); await host.apply(change); draw(); } }, m.design ? 'Use this design' : 'Use these edits'));
+        row.append(el('button', { type: 'button', class: 'button small', disabled: busy, title: m.design ? 'Use this design again' : 'Make these changes again', onclick: async () => { undo.set(m.id, host.state()); await host.apply(change); draw(); } }, m.design ? 'Use this design' : 'Use these changes'));
       }
       if (m.problems?.length) row.append(el('span', { class: 'muted small', title: m.problems.join('\n') }, `${m.problems.length} adjusted`));
       box.append(row);
