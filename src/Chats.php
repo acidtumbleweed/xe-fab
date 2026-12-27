@@ -25,8 +25,25 @@ final class Chats
     /** Adds a message (an id and the time are given to it) and returns it. */
     public static function Add(string $id, array $message): array
     {
-        self::CheckId($id);
         $message = ['id' => Storage::Id(), 'at' => gmdate('c')] + $message;
+        self::Change($id, fn(array $list) => [...$list, $message]);
+        return $message;
+    }
+
+    /** Forgets the failed answers at the end (before the last message is asked again). */
+    public static function DropFailed(string $id): void
+    {
+        self::Change($id, function (array $list) {
+            while ($list && !empty($list[array_key_last($list)]['error']))
+                array_pop($list);
+            return $list;
+        });
+    }
+
+    // The conversation read, changed by $fn and written back, under a lock (temp file + rename).
+    private static function Change(string $id, callable $fn): void
+    {
+        self::CheckId($id);
         $file = self::File($id);
         $lock = fopen($file . '.lock', 'c');
         if ($lock === false)
@@ -34,9 +51,7 @@ final class Chats
         try
         {
             flock($lock, LOCK_EX);
-            $list = self::Messages($id);
-            $list[] = $message;
-            $list = array_slice($list, -self::MAX_MESSAGES);
+            $list = array_slice(array_values($fn(self::Messages($id))), -self::MAX_MESSAGES);
             $tmp = $file . '.' . bin2hex(random_bytes(4)) . '.tmp';
             if (file_put_contents($tmp, json_encode(['messages' => $list], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)) === false || !rename($tmp, $file))
             {
@@ -49,7 +64,6 @@ final class Chats
             flock($lock, LOCK_UN);
             fclose($lock);
         }
-        return $message;
     }
 
     /** Forgets the conversation and its pictures. */

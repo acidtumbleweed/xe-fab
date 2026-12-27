@@ -173,8 +173,14 @@ test('the assistant: the design or ideas in a reply come out of its json block',
     same([false, 1, 'Moved it.'], [isset($e['design']), count($e['edits']), $e['text']]);
     $look = XeFab\Assistant::Reply(['text' => "Let me look.\n```json\n{\"sections\": [{\"axis\": \"x\", \"at\": \"2.5\"}, {\"axis\": \"w\", \"at\": 1}]}\n```"], false, 'chat');
     same([['axis' => 'x', 'at' => 2.5]], $look['sections']);
-    $other = XeFab\Assistant::Reply(['text' => "```json\n{\"a\": 1}\n```"], false, 'chat');
+    $other = XeFab\Assistant::Reply(['text' => "It's done.\n```json\n{\"a\": 1}\n```"], false, 'chat');
     same([false, false, true], [isset($other['design']), isset($other['edits']), str_contains($other['note'], 'nothing changed')]);
+    $only = XeFab\Assistant::Reply(['text' => "```json\n{\"a\": 1}\n```"], false, 'chat');
+    same([true, true], [$only['error'], $only['retry']]);
+    // All of the answer spent thinking: said plainly, kept out of later requests, asked again on a click.
+    $empty = XeFab\Assistant::Reply(['text' => '', 'stop' => 'max_tokens'], false, 'chat');
+    same([true, true, true], [$empty['error'], $empty['retry'], str_contains($empty['text'], 'ran out of room')]);
+    same(true, str_contains(XeFab\Assistant::Reply(['text' => 'Half an ans', 'stop' => 'max_tokens'], false, 'chat')['note'], 'cut short'));
     same(true, XeFab\Assistant::Reply(['text' => '', 'stop' => 'refusal'], true, 'chat')['error']);
 });
 
@@ -193,6 +199,14 @@ test('the assistant: conversations keep their pictures, checked by content, and 
     Projects::Delete($p['id']);
     same([], XeFab\Chats::Messages($p['id']));
     same('', XeFab\Chats::ImagePath($p['id'], $name));
+});
+
+test('the assistant: asking again drops the failed answers, not the question', function () {
+    $p = Projects::Create(['name' => 'Again', 'kind' => 'model']);
+    XeFab\Chats::Add($p['id'], ['role' => 'user', 'text' => 'Make it face down']);
+    XeFab\Chats::Add($p['id'], ['role' => 'assistant', 'text' => 'Ran out of room.', 'error' => true, 'retry' => true]);
+    XeFab\Chats::DropFailed($p['id']);
+    same(['Make it face down'], array_column(XeFab\Chats::Messages($p['id']), 'text'));
 });
 
 test('the assistant: without xe-agent the requests say so (503), and nothing is asked', function () {

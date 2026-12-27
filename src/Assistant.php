@@ -112,6 +112,11 @@ final class Assistant
     Now you are checking your own edits. The pictures show the model as xe-fab built it with the current edits: views from six sides and sections with rulers. Is every edit where it should be, the right size, touching the part (no floating material, no cut into empty air), not breaking through a wall or into a cavity by accident, with enough material left around holes and nuts, and does the result do what was asked? If it is good, reply with only the word GOOD. Otherwise reply with one or two sentences on what you fixed, then the complete corrected list as one ```json block {"edits": [...]}.
     TXT;
 
+    // Room for an answer, thinking included (xe-agent thinks adaptively, and thinking counts): a hard request with
+    // pictures can think for tens of thousands of tokens before it writes. Only what is used is paid for.
+    private const ROOM = 48000;
+    private const ROOM_IDEAS = 12000;
+
     // The most of the conversation sent with a request.
     private const TURNS = 24;
     private const IMAGES = 6;
@@ -123,9 +128,19 @@ final class Assistant
     public static function Say(AgentStatus $status, string $id, string $text, array $images, array $ctx): array
     {
         $project = Projects::Get($id);
-        $mode = in_array($ctx['mode'] ?? '', ['ideas', 'look'], true) ? $ctx['mode'] : 'chat';
+        $mode = in_array($ctx['mode'] ?? '', ['ideas', 'look', 'again'], true) ? $ctx['mode'] : 'chat';
         $text = trim(substr($text, 0, 6000));
-        if ($text === '' && $images === [] && $mode !== 'ideas')
+        if ($mode === 'again')
+        {
+            // The last answer failed or came back empty: the person's last message is asked again, not added again.
+            $kept = array_values(array_filter(Chats::Messages($id), fn($m) => empty($m['error'])));
+            $last = end($kept);
+            if (!$last || ($last['role'] ?? '') !== 'user')
+                throw new \InvalidArgumentException('There is nothing waiting for an answer.');
+            $text = '';
+            $images = [];
+        }
+        elseif ($text === '' && $images === [] && $mode !== 'ideas')
             throw new \InvalidArgumentException('Say what you would like, or add a picture.');
         if (count($images) > 4)
             throw new \InvalidArgumentException('Four pictures at a time at most.');
@@ -143,11 +158,22 @@ final class Assistant
                 $views[] = ['type' => 'image', 'media_type' => $type, 'data' => base64_encode($bytes)];
             }
 
-        $names = [];
-        foreach ($images as $img)
-            $names[] = Chats::SaveImage($id, (string)$img);
-        $asked = $text !== '' ? $text : match ($mode) { 'ideas' => 'Give me some ideas for this case.', 'look' => 'Here are the sections you asked for.', default => 'Here is a picture.' };
-        $mine = Chats::Add($id, ['role' => 'user', 'text' => $asked] + ($names ? ['images' => $names] : []) + ($mode === 'ideas' ? ['ideas' => true] : []) + ($mode === 'look' ? ['auto' => true] : []));
+        if ($mode === 'again')
+        {
+            Chats::DropFailed($id);
+            $mine = null;
+            $asked = (string)($last['text'] ?? '');
+            if (!empty($last['ideas']))
+                $mode = 'ideas';
+        }
+        else
+        {
+            $names = [];
+            foreach ($images as $img)
+                $names[] = Chats::SaveImage($id, (string)$img);
+            $asked = $text !== '' ? $text : match ($mode) { 'ideas' => 'Give me some ideas for this case.', 'look' => 'Here are the sections you asked for.', default => 'Here is a picture.' };
+            $mine = Chats::Add($id, ['role' => 'user', 'text' => $asked] + ($names ? ['images' => $names] : []) + ($mode === 'ideas' ? ['ideas' => true] : []) + ($mode === 'look' ? ['auto' => true] : []));
+        }
 
         $system = $case ? self::SYSTEM_DESIGN . self::FORMAT . PHP_EOL . PHP_EOL . self::MAKING . ($mode === 'ideas' ? self::SYSTEM_IDEAS : '') : self::SYSTEM_MODEL . PHP_EOL . PHP_EOL . self::EDITS . PHP_EOL . PHP_EOL . self::MAKING;
         $turns = self::Turns($id, self::Context($project, $ctx), $views);
@@ -156,7 +182,7 @@ final class Assistant
             $r = $agent->Ask($case ? ($mode === 'ideas' ? 'ideas' : 'design') : 'edit', $turns, [
                 'system' => $system,
                 'cache' => true,
-                'max_tokens' => $mode === 'ideas' ? 4000 : 16000,
+                'max_tokens' => $mode === 'ideas' ? self::ROOM_IDEAS : self::ROOM,
                 'summary' => match (true) {
                     $mode === 'ideas' => 'Suggest ideas for "' . $project['name'] . '".',
                     $mode === 'look' => 'Continue with "' . $project['name'] . '" after looking at sections of it.',
@@ -167,7 +193,7 @@ final class Assistant
         }
         catch (\Throwable $e)
         {
-            return [$mine, Chats::Add($id, ['role' => 'assistant', 'text' => self::Failure($e), 'error' => true])];
+            return [$mine, Chats::Add($id, ['role' => 'assistant', 'text' => self::Failure($e), 'error' => true] + (self::Retryable($e) ? ['retry' => true] : []))];
         }
         return [$mine, Chats::Add($id, self::Reply($r, $case, $mode))];
     }
@@ -203,7 +229,7 @@ final class Assistant
                     ? self::SYSTEM_DESIGN . self::FORMAT . PHP_EOL . PHP_EOL . self::MAKING . self::SYSTEM_REVIEW
                     : self::SYSTEM_MODEL . PHP_EOL . PHP_EOL . self::EDITS . PHP_EOL . PHP_EOL . self::MAKING . self::SYSTEM_REVIEW_MODEL,
                 'cache' => true,
-                'max_tokens' => 16000,
+                'max_tokens' => self::ROOM,
                 'summary' => 'Check ' . ($case ? 'the design' : 'the edits') . ' it made for "' . $project['name'] . '" against renders.',
             ]);
         }
@@ -214,7 +240,9 @@ final class Assistant
         $text = trim((string)$r['text']);
         if (preg_match('/^\W*GOOD\W*$/i', $text))
             return Chats::Add($id, ['role' => 'assistant', 'text' => 'Checked the renders: it looks right.', 'review' => true, 'good' => true, 'cost' => $r['cost_usd'] ?? null]);
-        return Chats::Add($id, self::Reply($r, $case, 'chat') + ['review' => true]);
+        $msg = self::Reply($r, $case, 'chat');
+        unset($msg['retry']); // a check that came back empty is simply skipped
+        return Chats::Add($id, $msg + ['review' => true]);
     }
 
     // ---- The conversation as xe-agent gets it -------------------------------------------------------------------------
@@ -395,8 +423,26 @@ final class Assistant
             $msg['design'] = $json;
         elseif ($block)
             $msg['note'] = $model ? 'The edits in the reply weren\'t valid JSON, so nothing changed.' : 'The design in the reply wasn\'t valid JSON, so nothing changed.';
-        $msg['text'] = $text !== '' ? $text : (isset($msg['design']) ? 'Here is the design.' : (isset($msg['edits']) ? 'Here are the edits.' : (isset($msg['sections']) ? 'Let me look at sections first.' : '(no answer)')));
+        $useful = isset($msg['design']) || isset($msg['edits']) || isset($msg['sections']) || isset($msg['ideas']);
+        if ($text === '' && !$useful)
+        {
+            // Nothing to show: kept as an error (left out of later requests), with a way to ask again.
+            unset($msg['note']);
+            return $msg + ['error' => true, 'retry' => true, 'text' => ($r['stop'] ?? '') === 'max_tokens'
+                ? 'The assistant spent its whole answer thinking and ran out of room before it wrote anything. Ask again, or ask for one change at a time.'
+                : ($block ? 'The assistant answered only with data xe-fab couldn\'t use. Ask again.' : 'The assistant sent back an empty answer. Ask again.')];
+        }
+        if (($r['stop'] ?? '') === 'max_tokens' && !isset($msg['note']))
+            $msg['note'] = 'The answer was cut short: ask it to go on, or to do less at once.';
+        $msg['text'] = $text !== '' ? $text : (isset($msg['design']) ? 'Here is the design.' : (isset($msg['edits']) ? 'Here are the edits.' : (isset($msg['sections']) ? 'Let me look at sections first.' : 'Here are some ideas.')));
         return $msg;
+    }
+
+    // Worth asking again: not when the person said no, or there's no budget left.
+    private static function Retryable(\Throwable $e): bool
+    {
+        $type = $e instanceof \XeAgent\Client\XeAgentError ? $e->type : '';
+        return !in_array($type, ['rejected', 'app_limit', 'no_capacity', 'pending'], true);
     }
 
     private static function Failure(\Throwable $e): string

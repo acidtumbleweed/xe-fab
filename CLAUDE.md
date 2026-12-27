@@ -52,5 +52,8 @@ build/ by `composer build`), plain ES modules in public/js (no build step, no pa
   `$XDG_RUNTIME_DIR/phpxe-desktop/services/com.acidtumbleweed.xeagent.json` with "paths": ["/v1/"], `X-Phpxe-Secret`).
   Models: task `edit` with `SYSTEM_MODEL` + `EDITS`; replies carry {"edits"} or {"sections"} (assistant.js draws and
   sends those back as a `look` message, 3 rounds at most). The page's views go with each request (`views`, not kept).
+  xe-agent thinks adaptively and thinking counts against max_tokens: keep `Assistant::ROOM` generous (a small cap
+  gives empty answers). Empty or failed answers are `error` + `retry` (left out of later turns); mode `again` drops
+  them (`Chats::DropFailed`) and asks the last message again.
 - Tests (keep green): `php tests/run.php` and `node tests/js.test.mjs`. Browser: the README's php -S line + Playwright
   with `--use-gl=swiftshader --enable-unsafe-swiftshader`.

@@ -218,6 +218,8 @@ export function assistantPanel(root, host) {
     if (m.images?.length) box.append(el('div', { class: 'msg-pictures' }, ...m.images.map((n) => el('a', { href: `/projects/${projectId}/chat/${n}`, target: '_blank', rel: 'noopener' }, el('img', { src: `/projects/${projectId}/chat/${n}`, alt: m.auto ? 'Sections xe-fab drew' : 'Picture sent', loading: 'lazy' })))));
     box.append(...prose(m.text));
     if (m.note) box.append(el('p', { class: 'note small' }, m.note));
+    if (m.retry && m === messages[messages.length - 1])
+      box.append(el('div', { class: 'row msg-actions' }, el('button', { type: 'button', class: 'button small primary', disabled: busy, onclick: () => send('again') }, 'Ask again')));
     const change = changeOf(m);
     if (change) {
       const applied = undo.has(m.id) && !undone.has(m.id);
@@ -252,32 +254,36 @@ export function assistantPanel(root, host) {
     return body;
   }
 
-  // mode: chat (the person's message), ideas, look (sections the assistant asked for, sent for it).
+  // mode: chat (the person's message), ideas, look (sections the assistant asked for, sent for it), again (the last
+  // message asked again after an answer that failed or came back empty).
   async function send(mode, extra = {}) {
     if ((busy && mode !== 'look') || !projectId) return;
     if (status.state !== 'on') {
       await refresh(true);
       if (status.state !== 'on') { host.toast(status.label.replace(/^AI: /, '') + '.', 'error'); return; }
     }
-    const text = mode === 'look' ? '' : input.value.trim();
+    const text = mode === 'look' || mode === 'again' ? '' : input.value.trim();
     if (mode === 'chat' && !text && !pictures.length) { input.focus(); return; }
     if (mode !== 'look') looks = 0;
     const id = projectId;
-    const sent = mode === 'look' ? extra.images : pictures;
+    const own = mode === 'chat' || mode === 'ideas';
+    const sent = mode === 'look' ? extra.images : own ? pictures : [];
+    // The failed answer goes; the person's message stays and is asked again.
+    if (mode === 'again') messages = messages.filter((m, i) => !(m.error && i === messages.length - 1));
     // Shown at once; replaced by the saved message when the answer comes.
-    messages.push({ id: 'pending', role: 'user', auto: mode === 'look', text: text || (mode === 'ideas' ? 'Give me some ideas for this case.' : mode === 'look' ? 'Here are the sections you asked for.' : ''), pending: sent.slice() });
-    if (mode !== 'look') { input.value = ''; pictures = []; drawTray(); }
+    else messages.push({ id: 'pending', role: 'user', auto: mode === 'look', text: text || (mode === 'ideas' ? 'Give me some ideas for this case.' : mode === 'look' ? 'Here are the sections you asked for.' : ''), pending: sent.slice() });
+    if (own) { input.value = ''; pictures = []; drawTray(); }
     setBusy(true, mode === 'ideas' ? 'Thinking of ideas…' : mode === 'look' ? 'Looking at the sections…' : 'Thinking… (xe-agent may ask you to approve it first)');
     try {
       const body = { ...(await context(mode)), text, images: sent };
       const r = await api(`/projects/${id}/chat`, { method: 'POST', body, failure: 'The assistant could not be asked.' });
       if (id !== projectId) return;
       messages = messages.filter((m) => m.id !== 'pending');
-      messages.push(r.mine, r.reply);
+      messages.push(...(r.mine ? [r.mine] : []), r.reply);
       await handle(r.reply, id);
     } catch (err) {
       messages = messages.filter((m) => m.id !== 'pending');
-      if (id === projectId && mode !== 'look') { input.value = text; pictures = sent; drawTray(); }
+      if (id === projectId && own) { input.value = text; pictures = sent; drawTray(); }
       host.toast(err.message, 'error');
       refresh();
     } finally {

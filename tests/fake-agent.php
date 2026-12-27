@@ -32,6 +32,11 @@ if ($body['task'] === 'ideas') {
     ['title' => 'Retro radio', 'pitch' => 'Round speaker grille and raised badge.', 'prompt' => 'Round hole grille, raised badge on the front.'],
   ]) . "\n```"); return;
 }
+// FAKE_AGENT_EMPTY_ONCE=<file>: the first request comes back empty, all its room spent thinking (then <file> exists).
+if (($once = getenv('FAKE_AGENT_EMPTY_ONCE')) && !file_exists($once) && $path === '/v1/chat') {
+  touch($once);
+  echo json_encode(['text' => '', 'stop' => 'max_tokens', 'effort' => 'high', 'cost_usd' => 0.32, 'usage' => []]); return;
+}
 if ($body['task'] === 'edit') {
   // A model: first it asks to see sections, then it moves the stand-in camera case's tripod nut to the bottom.
   if (!str_contains($text, 'sections you asked for')) {
