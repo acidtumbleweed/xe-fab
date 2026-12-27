@@ -51,7 +51,7 @@
             <div class="stage-info" id="stage-info"></div>
             <div class="stage-empty" id="stage-empty">
                 <h2>Parts to have made, ready to print</h2>
-                <p>Design a case for a board, or open an STL model, then export STL or 3MF files to send to a print service. Your projects and their orders are kept on the left.</p>
+                <p>Design a case for a board (or describe it to the assistant), or open a model, then export STL or 3MF files to send to a print service. Your projects and their orders are kept on the left.</p>
                 <button type="button" class="button primary" id="new-case-2">New case</button>
             </div>
         </section>
@@ -59,6 +59,7 @@
         <aside class="panel" id="panel">
             <nav class="tabs" role="tablist" id="tabs">
                 <button type="button" role="tab" data-tab="design">Design</button>
+                <button type="button" role="tab" data-tab="assistant" title="Design with xe-agent: describe it, add pictures, get ideas">Assistant</button>
                 <button type="button" role="tab" data-tab="order">Order</button>
                 <button type="button" role="tab" data-tab="notes">Notes</button>
             </nav>
@@ -68,6 +69,7 @@
                 <button type="button" class="button small danger" id="delete" title="Delete this project">Delete</button>
             </div>
             <section class="panel-body" data-panel="design" id="design-panel"></section>
+            <section class="panel-body assistant" data-panel="assistant" id="assistant-panel"></section>
             <section class="panel-body" data-panel="order" id="order-panel"></section>
             <section class="panel-body" data-panel="notes">
                 <textarea class="input notes" id="notes" placeholder="Anything to remember: wiring, what to change next time, what the print service said…" aria-label="Notes"></textarea>
@@ -80,6 +82,9 @@
             <h2>New case</h2>
             <label class="field">Name <input class="input" name="name" maxlength="120" placeholder="Weather station"></label>
             <fieldset class="boards" id="board-choices"><legend>Board</legend></fieldset>
+            <label class="field" id="describe-field" hidden>Describe it for the assistant (optional)
+                <textarea class="input" name="describe" rows="3" maxlength="4000" placeholder="An outdoor weather station with a temperature sensor poking out, mounted on a fence post. Rugged look, vents, my initials on the lid."></textarea>
+            </label>
             <div class="row end">
                 <button type="button" class="button" id="new-cancel">Cancel</button>
                 <button type="submit" class="button primary">Create</button>

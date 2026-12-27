@@ -27,9 +27,19 @@ In a browser: `composer build && php -S 127.0.0.1:8191 -t public public/index.ph
 - **New case** (Ctrl+N): choose a board. The case is built around it: walls, floor, standoffs under its mounting holes
   (pads and corner posts when it has none), openings for its ports, and a lid.
 - **Design** tab: the board's size, ports (switch each opening on or off, move or resize it) and mounting holes; the
-  case's walls, gaps, standoffs and headroom; the lid (push-fit lip, or four M3 screws into corner posts); vents (lid
-  or sides); mounting ears; extra openings for LEDs, buttons, display windows and cables. Every change rebuilds the case
-  at once and is saved a moment later. **Design as JSON** shows the design itself, to copy, edit and apply.
+  case's walls, gaps, standoffs and headroom; the lid (push-fit lip, or four M3 screws into corner posts); vents (lid,
+  sides or both, as slots, honeycomb, round holes or diamonds); mounting ears; pockets for stick-on feet; extra
+  openings for LEDs, buttons, display windows and cables; and **marks**: shapes engraved into, raised from or cut
+  through any face (text in a single-stroke font, rectangles, circles, slots, hexes, triangles, diamonds, stars, rings,
+  any outline), each repeatable as a grid (staggered for honeycombs). Every change rebuilds the case at once and is
+  saved a moment later. **Design as JSON** shows the design itself, to copy, edit and apply.
+- **Assistant** tab (with [xe-agent](https://github.com/acidtumbleweed/xe-agent) running): describe the project, what
+  else goes in the case and the look you want, and add pictures (the device, a sketch, a case you like: **Add
+  picture**, paste or drop). The assistant writes the whole design; xe-fab checks it, builds it and shows it at once,
+  with **Undo**. With **Check its work** (when an agent can see pictures) it then looks at four renders of what it made
+  and corrects it, up to twice. **Ideas** gives a few different directions to pick from; the new-case sheet takes a
+  description too, for a first version straight away. For a model project it answers questions about printing,
+  materials and ordering. Conversations and their pictures are kept with the project.
 - **The view**: drag to turn, right-drag or Shift+drag to pan, wheel to zoom, double-click to fit. **Closed**, **Open**
   (lid lifted) and **Print bed** (lid upside down beside the base, as they're exported). The board can be hidden.
 - **Export 3MF** (Ctrl+E): one file with the base and lid as separate parts, in millimetres: what most print services
@@ -66,13 +76,22 @@ Pi 4 Model B, Pi 5, and a custom board to describe yourself. A new one is an ent
 STEP files are read by [occt-import-js](https://github.com/kovacsv/occt-import-js) 0.0.23 (OpenCASCADE built for
 WebAssembly, LGPL-2.1), unmodified in `public/vendor/occt` with its licences. It's about 7.6 MB, loaded only when a STEP
 file is opened, in a worker so a big file doesn't freeze the window. A STEP file that only points at others kept beside
-it (an "external references" assembly) has no shapes of its own: zip it with those files, or export one file from CAD.
+it (an "external references" assembly) has no shapes of its own, and xe-fab doesn't follow the references (not even in
+a zip): export the assembly as one file from CAD.
 
-## Coming
+## The assistant
 
-Help from [xe-agent](https://github.com/acidtumbleweed/xe-agent): describe what you're building and have the design
-written or changed, and a review of a design before it's ordered. The design is plain JSON with one checker
-(`normalize()` in `public/js/design.js`) for exactly that.
+xe-fab talks to [xe-agent](https://github.com/acidtumbleweed/xe-agent) through its local API (`src/XeAgent.php`, copied
+from xe-agent's client). It announces four tasks, whose effort and agents are chosen in xe-agent's window: `design`
+(writes or changes a case), `ideas`, `review` (checks a design against renders; needs an agent that sees pictures) and
+`advise` (questions about models, printing and ordering). xe-agent asks you to allow xe-fab the first time, keeps the
+budgets, and may ask you to approve costly requests.
+
+The assistant is told what xe-fab can build (the design format, every limit) and what prints well: wall thicknesses,
+engraving depths, which holes print in walls without sagging, sizes of common parts (LEDs, buttons, displays, USB-C),
+fits for lids, which boards need vents. What it writes goes through `normalize()` like everything else, so it can't
+make a design xe-fab can't build; the corrections are shown under its message. Measure your own parts: sizes it reads
+from pictures are guesses, and it says so.
 
 ## Tests
 

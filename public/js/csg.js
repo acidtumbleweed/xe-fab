@@ -197,6 +197,29 @@ export class Solid {
   // which print services and slicers see as holes. Each polygon edge gets every vertex lying on it, then the polygon
   // (still convex) is fanned from its centre, so no triangle is degenerate. → Float32Array of positions.
   watertight() {
+    // Solids never change once made, so the stitched triangles are kept for the next caller.
+    if (this.tight) return this.tight;
+    return (this.tight = this.stitch());
+  }
+
+  // How many edges of the stitched triangles aren't shared by exactly two triangles running opposite ways (0 = closed).
+  openEdges() {
+    const p = this.watertight(), Q = 1e4;
+    const key = (i) => Math.round(p[i] * Q) + ',' + Math.round(p[i + 1] * Q) + ',' + Math.round(p[i + 2] * Q);
+    const edges = new Map();
+    for (let t = 0; t < p.length; t += 9) {
+      const v = [key(t), key(t + 3), key(t + 6)];
+      for (let e = 0; e < 3; e++) { const k = v[e] + '>' + v[(e + 1) % 3]; edges.set(k, (edges.get(k) || 0) + 1); }
+    }
+    let open = 0;
+    for (const [k, n] of edges) {
+      const [a, b] = k.split('>');
+      if (n !== 1 || edges.get(b + '>' + a) !== 1) open++;
+    }
+    return open;
+  }
+
+  stitch() {
     const Q = 1e4, key = (v) => Math.round(v.x * Q) + ',' + Math.round(v.y * Q) + ',' + Math.round(v.z * Q);
     const unique = new Map();
     const polys = this.polygons.map((p) => p.vertices.map((v) => {

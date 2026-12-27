@@ -2,6 +2,7 @@
 // from its design on every change and saved a moment later; a model project shows the STL it was made from.
 
 import { api, get, post, remove } from './api.js';
+import { assistantPanel } from './assistant.js';
 import { BOARDS } from './boards.js';
 import { newDesign, normalize } from './design.js';
 import { designForm } from './design-form.js';
@@ -24,6 +25,7 @@ let shapes = null;       // what the view shows: {parts: [{name, positions, prin
 let layout = store.get('xefab.layout', 'closed');
 let model = null;        // a model project's file: {file, format, bytes, parts: [{name, color, raw, shown, center}], notes}
 let spread = false;      // a model's parts drawn apart
+let caseNotes = [];      // what normalize() changed and the builder noted, for the assistant
 
 const viewer = new Viewer($('#view'));
 const form = designForm($('#design-panel'), { onChange: (d) => { rebuild(d); queueSave({ design: normalize(d).design }); } });
@@ -36,7 +38,61 @@ const partsList = partsPanel($('#design-panel'), {
   onHighlight: (i) => highlight(i),
   onExport: (i, kind) => exportParts([i], kind),
 });
-tabs($('#tabs'), $('#panel'), 'xefab.tab');
+const showTab = tabs($('#tabs'), $('#panel'), 'xefab.tab');
+const assistant = assistantPanel($('#assistant-panel'), {
+  desktop: DESKTOP,
+  project: () => current,
+  facts: () => current?.kind === 'case'
+    ? { design: normalize(form.get()).design, problems: caseNotes }
+    : { parts: model ? model.parts.map((p, i) => ({ name: partsList.nameOf(i), size: p.info.size, volume: p.info.volume, hidden: partsList.hidden(i) })) : [] },
+  boards: () => Object.entries(BOARDS).filter(([key]) => key !== 'custom').map(([key, b]) => ({ key, ...b })),
+  apply: (raw) => { const problems = useDesign(raw); viewer.fit(); return problems; },
+  restore: (raw) => { useDesign(raw); },
+  renders: () => renders(),
+  toast: (text, kind) => toast(text, kind),
+});
+
+// A design from the assistant (or an undo): checked, shown in the form, built and saved. → what normalize() changed.
+function useDesign(raw) {
+  if (!current || current.kind !== 'case') return [];
+  const { design, problems } = normalize(raw);
+  form.set(design);
+  rebuild(design, problems);
+  queueSave({ design });
+  return problems;
+}
+
+// Four views of the case in one picture, for the assistant to check: 3D closed, 3D open, top, front.
+async function renders() {
+  if (!shapes || current?.kind !== 'case') return null;
+  const saved = { ...viewer.camera, target: [...viewer.camera.target] }, savedLayout = layout;
+  const lid = $('#show-lid').checked, board = $('#show-board').checked;
+  $('#show-lid').checked = true; $('#show-board').checked = true;
+  const shots = [];
+  for (const [lay, look] of [['closed', 'iso'], ['open', 'iso'], ['closed', 'top'], ['closed', 'front']]) {
+    layout = lay;
+    showShapes();
+    viewer.look(look);
+    shots.push(viewer.snapshot());
+  }
+  layout = savedLayout;
+  $('#show-lid').checked = lid; $('#show-board').checked = board;
+  showShapes();
+  Object.assign(viewer.camera, saved);
+  viewer.draw();
+  const images = await Promise.all(shots.map((src) => new Promise((ok, fail) => { const i = new Image(); i.onload = () => ok(i); i.onerror = fail; i.src = src; })));
+  const tw = 640, th = Math.round(tw * images[0].height / images[0].width);
+  const canvas = document.createElement('canvas');
+  canvas.width = tw * 2; canvas.height = th * 2;
+  const g = canvas.getContext('2d');
+  g.fillStyle = '#16181d';
+  g.fillRect(0, 0, canvas.width, canvas.height);
+  images.forEach((img, k) => g.drawImage(img, (k % 2) * tw, Math.floor(k / 2) * th, tw, th));
+  g.fillStyle = '#9aa3b2';
+  g.font = '16px sans-serif';
+  ['3D, lid on', '3D, lid off', 'From above', 'Front'].forEach((t, k) => g.fillText(t, (k % 2) * tw + 10, Math.floor(k / 2) * th + 22));
+  return canvas.toDataURL('image/jpeg', 0.85);
+}
 
 // ---- The library --------------------------------------------------------------------------------------------------
 
@@ -90,6 +146,7 @@ async function openProject(id) {
     form.set(null);
     await showModel(p);
   }
+  assistant.open(p);
   viewer.fit();
   drawList();
   setTitle();
@@ -119,7 +176,8 @@ function rebuild(rawDesign, problems = null) {
   showShapes();
   const parts = shapes.parts.map((part) => describe(part.name === 'base' ? 'Base' : 'Lid', part.printPositions));
   order.measure(parts);
-  showInfo(parts, [...(problems || found), ...made.notes]);
+  caseNotes = [...(problems || found), ...made.notes];
+  showInfo(parts, caseNotes);
 }
 
 // A model project: its file read into parts (import.js), shown standing on the grid and centred as a whole. The file
@@ -292,6 +350,7 @@ function openNewSheet() {
       first = false;
     }
   }
+  $('#describe-field').hidden = assistant.status().state !== 'on';
   $('#new-sheet').hidden = false;
   $('#new-form').elements.name.focus();
 }
@@ -306,11 +365,17 @@ $('#new-form').addEventListener('submit', async (e) => {
   const key = f.elements.board.value;
   const name = f.elements.name.value.trim() || `${BOARDS[key].name} case`;
   try {
+    const describe = f.elements.describe.value.trim();
     const p = await post('/projects', { name, kind: 'case', design: newDesign(key) }, 'The project could not be made.');
     $('#new-sheet').hidden = true;
     f.reset();
     await loadList();
     await openProject(p.id);
+    // A description for the assistant: it designs the first version straight away.
+    if (describe) {
+      showTab('assistant');
+      assistant.ask(describe);
+    }
   } catch (err) {
     toast(err.message, 'error');
   }
@@ -345,6 +410,7 @@ $('#delete').addEventListener('click', async () => {
   shapes = null;
   viewer.clear();
   document.body.classList.remove('has-project', 'is-model');
+  assistant.open(null);
   $('#stage-empty').hidden = false;
   $('#stage-info').replaceChildren();
   await loadList();

@@ -116,6 +116,7 @@ final class Projects
             return false;
         foreach (array_unique(Files::MODELS) as $format)
             @unlink(self::ModelFile($id, $format));
+        Chats::Clear($id);
         return unlink(self::File($id));
     }
 

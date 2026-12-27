@@ -155,6 +155,50 @@ test('a model keeps its file in its own format, and the settings of its parts', 
     same('stl', $c['model']['format']);
 });
 
+test('the assistant: the design or ideas in a reply come out of its json block', function () {
+    $d = XeFab\Assistant::Reply(['text' => "A honeycomb lid.\n```json\n{\"format\": 2, \"case\": {\"vents\": \"top\"}}\n```", 'stop' => 'end', 'cost_usd' => 0.01], true, 'chat');
+    same('A honeycomb lid.', $d['text']);
+    same('top', $d['design']['case']['vents']);
+    $i = XeFab\Assistant::Reply(['text' => "Ideas:\n```json\n[{\"title\": \"Retro\", \"pitch\": \"Old radio.\", \"prompt\": \"Make it retro.\"}, {\"title\": \"No prompt\"}]\n```"], true, 'ideas');
+    same(1, count($i['ideas']));
+    same('Make it retro.', $i['ideas'][0]['prompt']);
+    $bad = XeFab\Assistant::Reply(['text' => "Here.\n```json\n{not json\n```"], true, 'chat');
+    same(false, isset($bad['design']));
+    same(true, str_contains($bad['note'], 'valid JSON'));
+    $cut = XeFab\Assistant::Reply(['text' => "Here it is.\n```json\n{\"format\": 2, \"case\": {", 'stop' => 'max_tokens'], true, 'chat');
+    same('Here it is.', $cut['text']);
+    same(true, str_contains($cut['note'], 'cut short'));
+    // A model project's answers are prose only: a json block there is just text.
+    same(false, isset(XeFab\Assistant::Reply(['text' => "```json\n{\"a\": 1}\n```"], false, 'chat')['design']));
+    same(true, XeFab\Assistant::Reply(['text' => '', 'stop' => 'refusal'], true, 'chat')['error']);
+});
+
+test('the assistant: conversations keep their pictures, checked by content, and go with the project', function () {
+    $p = Projects::Create(['name' => 'Chatty', 'kind' => 'case', 'design' => ['format' => 2]]);
+    $png = base64_encode("\x89PNG\r\n\x1A\n" . str_repeat("\0", 20));
+    $name = XeFab\Chats::SaveImage($p['id'], 'data:image/png;base64,' . $png);
+    same(1, preg_match('/^[0-9a-f]{16}\.png$/', $name));
+    same(true, is_file(XeFab\Chats::ImagePath($p['id'], $name)));
+    same('', XeFab\Chats::ImagePath($p['id'], '../../etc/passwd'));
+    refused(fn() => XeFab\Chats::SaveImage($p['id'], 'data:image/png;base64,' . base64_encode('<svg onload=x>')), 'isn\'t a picture');
+    refused(fn() => XeFab\Chats::SaveImage($p['id'], 'data:text/html;base64,PGI+'), 'JPEG, PNG');
+    XeFab\Chats::Add($p['id'], ['role' => 'user', 'text' => 'Hello', 'images' => [$name]]);
+    XeFab\Chats::Add($p['id'], ['role' => 'assistant', 'text' => 'Hi']);
+    same(['Hello', 'Hi'], array_column(XeFab\Chats::Messages($p['id']), 'text'));
+    Projects::Delete($p['id']);
+    same([], XeFab\Chats::Messages($p['id']));
+    same('', XeFab\Chats::ImagePath($p['id'], $name));
+});
+
+test('the assistant: without xe-agent the requests say so (503), and nothing is asked', function () {
+    putenv('XDG_RUNTIME_DIR=' . sys_get_temp_dir() . '/xefab-no-agent-' . getmypid());
+    $status = new XeFab\AgentStatus();
+    same('off', $status->ForPage()['state']);
+    $p = Projects::Create(['name' => 'Alone', 'kind' => 'case', 'design' => ['format' => 2]]);
+    refused(fn() => XeFab\Assistant::Say($status, $p['id'], 'Make it pretty', [], []), 'isn\'t running', XeFab\AgentUnavailable::class);
+    same([], XeFab\Chats::Messages($p['id']));
+});
+
 exec('rm -rf ' . escapeshellarg($data));
 echo "\n$passed passed, $failed failed\n";
 exit($failed ? 1 : 0);

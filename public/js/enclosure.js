@@ -3,12 +3,27 @@
 
 import { Solid, box, cylinder, roundedBox, unionAll } from './csg.js';
 import { measure } from './design.js';
+import { markSolids, ventMarks } from './marks.js';
 
 const CUT = 0.01; // cuts reach this far past a surface, so no paper-thin skins are left
 
 // → {base, lid, board, size: {width, depth, height}, notes: [...]}
+// Marks can overlap each other and the case's own openings in ways that leave a few edges open (the booleans meet
+// coincident edges); every design with marks is checked, and built again with the marks nudged differently if needed.
 export function build(design) {
+  const tries = (design.marks || []).length ? 5 : 1;
+  let made;
+  for (let seed = 0; seed < tries; seed++) {
+    made = buildOnce(design, seed);
+    if (tries === 1 || (!made.base.openEdges() && !made.lid.openEdges())) return made;
+  }
+  made.notes.push('Some marks overlap so that the mesh has a few tiny gaps: move them apart, or make them smaller, before ordering.');
+  return made;
+}
+
+function buildOnce(design, seed) {
   const { board: b, case: c, cutouts } = design;
+  const marks = design.marks || [];
   const m = measure(design);
   const notes = [];
   const innerR = Math.max(0, c.corner - c.wall);
@@ -96,11 +111,19 @@ export function build(design) {
     const solid = cutoutSolid(cut, m, c);
     if (cut.face === 'top') lidCuts.push(solid); else cuts.push(solid);
   }
-  if (c.vents === 'top') lidCuts.push(...topVents(m, c));
-  if (c.vents === 'sides') cuts.push(...sideVents(m, c));
+  // Vents and the design's marks: engraved and cut ones come out of the base or the lid, raised ones are added.
+  const made = markSolids([...ventMarks(c, m), ...marks], m, c, seed);
+  notes.push(...made.notes);
+  // Pockets for stick-on feet, 10 mm across and 0.8 mm deep, in from the corners.
+  if (c.feet) {
+    const fx = m.outerW / 2 - Math.max(8, c.corner + 5), fy = m.outerD / 2 - Math.max(8, c.corner + 5);
+    for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) pilots.push(cylinder(sx * fx, sy * fy, 5, -CUT, 0.8, 32));
+  }
 
-  const holes = unionAll([...cuts, ...pilots]);
-  base = base.subtract(holes);
+  if (made.base.add.length) base = base.union(unionAll(made.base.add));
+  base = base.subtract(unionAll([...cuts, ...pilots]));
+  // Each mark on its own: one huge union of every cutter is where coincident edges go wrong.
+  for (const cut of made.base.cut) base = base.subtract(cut);
 
   // ---- The lid: a plate on top of the walls, either with a lip that fits inside them or with four screw holes.
   let lid = roundedBox(0, 0, m.outerW, m.outerD, c.corner, m.innerTop, m.height);
@@ -109,7 +132,7 @@ export function build(design) {
     if (depth > 1) {
       const ring = roundedBox(0, 0, lipW, lipD, Math.max(0, innerR - c.fit), m.innerTop - depth, m.innerTop + CUT)
         .subtract(roundedBox(0, 0, lipW - 2 * lip, lipD - 2 * lip, Math.max(0, innerR - c.fit - lip), m.innerTop - depth - CUT, m.innerTop + 2 * CUT));
-      lid = lid.union(ring).subtract(unionAll(cuts));
+      lid = lid.union(ring).subtract(unionAll([...cuts, ...made.base.cut]));
     } else {
       notes.push('There is no room for a lid lip above the board: add headroom, or use screws.');
     }
@@ -117,6 +140,7 @@ export function build(design) {
     lidCuts.push(...screwSpots.map(([x, y]) => cylinder(x, y, 1.7, m.innerTop - CUT, m.height + CUT, 16)));
   }
   if (lidCuts.length) lid = lid.subtract(unionAll(lidCuts));
+  for (const cut of made.lid.cut) lid = lid.subtract(cut);
 
   // ---- The board, for show: the PCB and its ports.
   const shown = [box(m.boardX, m.boardY, m.boardBottom, m.boardX + b.width, m.boardY + b.depth, m.boardTop)];
@@ -179,30 +203,6 @@ function cutoutSolid(cut, m, c) {
     case 'right': return cyl.rotateZ(-90).translate(0, along, z);
     default: return cyl.rotateZ(90).translate(0, along, z);
   }
-}
-
-function topVents(m, c) {
-  const n = c.ventSlots, w = c.ventWidth, pitch = w * 2.2;
-  const len = Math.min(m.innerD * 0.6, 40);
-  const out = [];
-  for (let i = 0; i < n; i++) {
-    const x = (i - (n - 1) / 2) * pitch;
-    if (Math.abs(x) + w / 2 > m.innerW / 2 - 2) continue;
-    out.push(box(x - w / 2, -len / 2, m.innerTop - 5, x + w / 2, len / 2, m.height + 1));
-  }
-  return out;
-}
-
-function sideVents(m, c) {
-  const n = c.ventSlots, w = c.ventWidth, pitch = w * 2.2;
-  const z0 = m.boardTop + 2, z1 = Math.max(z0 + 3, m.innerTop - 3);
-  const out = [];
-  for (let i = 0; i < n; i++) {
-    const y = (i - (n - 1) / 2) * pitch;
-    if (Math.abs(y) + w / 2 > m.innerD / 2 - 2) continue;
-    out.push(sideCut('left', y, w / 2, z0, z1, m, c), sideCut('right', y, w / 2, z0, z1, m, c));
-  }
-  return out;
 }
 
 // A port as a block on the board, sticking out past its edge a little, for show.

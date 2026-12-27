@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import { BOARDS } from '../public/js/boards.js';
 import { box, cylinder } from '../public/js/csg.js';
-import { newDesign, normalize, measure } from '../public/js/design.js';
+import { FACES, newDesign, normalize, measure } from '../public/js/design.js';
+import { markSolids } from '../public/js/marks.js';
 import { build, lidForPrinting } from '../public/js/enclosure.js';
 import { indexMesh, meshBounds, meshVolume, readStl, write3mf, writeStl, crc32, zip } from '../public/js/files.js';
 import { readModel, splitBodies } from '../public/js/import.js';
@@ -207,6 +208,56 @@ test('STEP: read through OpenCASCADE, in millimetres, with its colour', async ()
   assert.equal(m.parts.length, 1);
   assert.ok(Math.abs(meshVolume(m.parts[0].positions) - 27e6) < 1, 'a 300 mm cube');
   assert.match(m.parts[0].color, /^#[0-9a-f]{6}$/);
+});
+
+test('marks: normalize keeps them printable', () => {
+  const { design, problems } = normalize({ board: { key: 'pi-4b' }, case: {}, marks: [
+    { face: 'top', mode: 'raise', shape: 'star', width: 10 },
+    { face: 'front', mode: 'engrave', shape: 'rect', depth: 5, width: 0.2 },
+    { face: 'left', mode: 'cut', shape: 'text', text: 'hi ~ there' },
+    { face: 'back', mode: 'raise', shape: 'polygon', points: [[0, 0], [1]] },
+    { face: 'sideways', shape: 'blob' },
+  ] });
+  const [star, rect, text, unknown] = design.marks;
+  assert.equal(star.mode, 'engrave', 'the lid prints upside down: nothing raised on it');
+  assert.equal(rect.depth, 1.2, 'engraving leaves 0.8 mm of a 2 mm wall');
+  assert.equal(rect.width, 0.8, 'nothing under a printer\'s smallest detail');
+  assert.equal(text.mode, 'engrave');
+  assert.equal(text.text, 'hi  there');
+  assert.equal(design.marks.length, 4, 'a polygon without 3 points is left out');
+  assert.deepEqual([unknown.face, unknown.shape], ['top', 'rect']);
+  assert.ok(problems.length >= 7);
+  // A library board named without its holes and ports gets them from the library.
+  assert.equal(design.board.holes.length, 4);
+  assert.ok(design.board.ports.length > 3);
+  assert.deepEqual(normalize({ board: { key: 'pi-4b', holes: [] } }).design.board.holes, []);
+});
+
+test('marks: every shape, mode and face, with every vent pattern, builds closed', () => {
+  const shapes = ['rect', 'circle', 'slot', 'hex', 'triangle', 'diamond', 'star', 'ring', 'polygon', 'text'];
+  for (const ventPattern of ['slots', 'hex', 'round', 'diamond']) {
+    const d = newDesign('pi-4b');
+    Object.assign(d.case, { vents: 'both', ventPattern, ventWidth: 3, ventSlots: 10, feet: true });
+    d.marks = shapes.map((shape, i) => ({ name: shape, face: FACES[i % 6], mode: ['engrave', 'raise', 'cut'][i % 3], shape, u: (i % 3 - 1) * 12, v: i % 6 >= 1 && i % 6 <= 4 ? 10 : (i % 2 ? 10 : -10), width: 8, height: 6, text: 'XE-FAB 42', points: [[0, 0], [6, 0], [6, 6], [3, 3], [0, 6]], repeat: i === 3 ? { cols: 3, rows: 2, du: 6, dv: 5, stagger: true } : undefined }));
+    const r = build(normalize(d).design);
+    assert.equal(openEdges(r.base.watertight()), 0, ventPattern + ' base');
+    assert.equal(openEdges(lidForPrinting(r.lid, r.size).watertight()), 0, ventPattern + ' lid');
+  }
+});
+
+test('marks: text reads left to right on every face, seen from outside', () => {
+  // A wide engraved bar left of centre (u < 0) must land on the viewer's left on each face.
+  const d = newDesign('pi-4b');
+  for (const face of FACES) {
+    d.marks = [{ face, mode: 'engrave', shape: 'rect', u: -15, v: face === 'top' || face === 'bottom' ? 0 : 8, width: 6, height: 4, depth: 0.6 }];
+    const { design } = normalize(d);
+    const m = measure(design);
+    const made = markSolids(design.marks, m, design.case).base.cut.concat(markSolids(design.marks, m, design.case).lid.cut)[0];
+    const b = made.bounds(), cx = (b.min[0] + b.max[0]) / 2, cy = (b.min[1] + b.max[1]) / 2;
+    // Seen from outside: left is −x from the front and the top, +x from the back and from below, +y from the left, −y from the right.
+    const left = { top: cx < 0, front: cx < 0, back: cx > 0, bottom: cx > 0, left: cy > 0, right: cy < 0 }[face];
+    assert.ok(left, face);
+  }
 });
 
 for (const run of pending) await run();

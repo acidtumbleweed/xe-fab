@@ -59,6 +59,36 @@ final class Files
         return $path === null ? ['cancelled' => true] : self::Read($path);
     }
 
+    /** Asks for pictures for the assistant. → ['images' => [data: URLs]] (up to 4) or ['cancelled' => true]. */
+    public static function OpenImages(): array
+    {
+        if (!Desktop::IsDesktop())
+            throw new \RuntimeException('Choosing pictures this way needs the desktop app.');
+        $paths = Desktop::OpenFiles([
+            'title' => 'Add pictures for the assistant',
+            'filters' => [['name' => 'Pictures (JPEG, PNG, GIF, WebP)', 'extensions' => ['jpg', 'jpeg', 'png', 'gif', 'webp']]],
+        ]);
+        if ($paths === [])
+            return ['cancelled' => true];
+        $out = [];
+        foreach (array_slice((array)$paths, 0, 4) as $path)
+        {
+            if (!is_file($path) || filesize($path) > 30_000_000)
+                throw new \InvalidArgumentException(basename($path) . ' is missing or bigger than 30 MB.');
+            $bytes = (string)file_get_contents($path);
+            $type = match (true) {
+                str_starts_with($bytes, "\xFF\xD8\xFF") => 'image/jpeg',
+                str_starts_with($bytes, "\x89PNG\r\n\x1A\n") => 'image/png',
+                str_starts_with($bytes, 'GIF8') => 'image/gif',
+                str_starts_with($bytes, 'RIFF') && substr($bytes, 8, 4) === 'WEBP' => 'image/webp',
+                default => throw new \InvalidArgumentException(basename($path) . ' isn\'t a JPEG, PNG, GIF or WebP picture.'),
+            };
+            // The page makes it smaller before it's sent on.
+            $out[] = 'data:' . $type . ';base64,' . base64_encode($bytes);
+        }
+        return ['images' => $out];
+    }
+
     /** Reads a file the person opened with xe-fab from the file manager. Only designs and models. */
     public static function Read(string $path): array
     {
