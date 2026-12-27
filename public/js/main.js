@@ -1,7 +1,8 @@
 // xe-fab's page: the library (left), the 3D view (middle) and the project's tabs (right). A case project is rebuilt
 // from its design on every change and saved a moment later; a model project shows the file it was made from, with
 // its edits (model-edits.js) made; a build project (figures, game pieces, kit parts) is made from its recipe of shapes
-// (sculpt.js), a draft first and then the recipe's own detail, and shown and exported like a model's parts.
+// (sculpt.js; presets.js gives starting recipes), a coarse first look and then the recipe's own detail, and shown and
+// exported like a model's parts.
 
 import { api, get, post, remove } from './api.js';
 import { assistantPanel } from './assistant.js';
@@ -18,7 +19,8 @@ import { partsPanel } from './parts-panel.js';
 import { loadImage, sectionTile, sheet } from './pictures.js';
 import { STATUSES, orderForm } from './order-form.js';
 import { recipePanel } from './recipe-panel.js';
-import { makeBuildAsync, newBuild, normalizeBuild } from './sculpt.js';
+import { PRESETS, presetBuild } from './presets.js';
+import { makeBuildAsync, normalizeBuild } from './sculpt.js';
 import { Viewer, smoothNormals } from './viewer.js';
 
 const DESKTOP = document.body.dataset.desktop === 'yes';
@@ -221,7 +223,7 @@ function useDesign(raw) {
 }
 
 // A recipe from the assistant, the panel or an undo (with the parts' settings: all of them, or some changed): checked,
-// saved, and made: a draft at once, then the recipe's own detail. → what checking it changed, once the draft shows.
+// saved, and made: a coarse first look at once, then the recipe's own detail. → what checking it changed, once the draft shows.
 let buildDraft = Promise.resolve();
 async function useBuild(raw, settings = null, changes = null, save = true) {
   if (!current || current.kind !== 'build') return [];
@@ -262,14 +264,13 @@ async function useBuild(raw, settings = null, changes = null, save = true) {
     if (fresh) viewer.fit();
   };
   const detail = build.detail || 'normal';
-  recipe.busy('Making a draft…');
+  recipe.busy('Making a first look…');
   let finished;
   buildReady = new Promise((ok) => { finished = ok; });
-  buildDraft = makeBuildAsync(build, 'draft').then((made) => {
-    show(made, detail === 'draft');
+  buildDraft = makeBuildAsync(build, 'preview').then((made) => {
+    show(made, false);
     if (run !== buildRun) return;
-    if (detail === 'draft') { recipe.busy(''); finished(); return; }
-    recipe.busy(`Draft shown; making the ${detail} mesh…`);
+    recipe.busy(`First look shown; making the ${detail} mesh…`);
     makeBuildAsync(build, detail).then((fine) => {
       show(fine, true);
       if (run === buildRun) recipe.busy('');
@@ -591,7 +592,18 @@ function openNewSheet() {
 // The sheet asks for a board for a case; for something made from shapes, only a name and a description.
 function newKind() {
   const f = $('#new-form'), build = f.elements.kind.value === 'build';
+  const box = $('#preset-choices');
+  if (!box.querySelector('input')) {
+    for (const [i, p] of PRESETS.entries()) {
+      box.append(el('label', { class: 'board-choice' },
+        el('input', { type: 'radio', name: 'preset', value: p.key, checked: i === 0, onchange: presetSize }),
+        el('span', {}, el('strong', {}, p.name), el('span', { class: 'muted small' }, ' ' + p.note))));
+    }
+    presetSize();
+  }
   $('#board-choices').hidden = build;
+  box.hidden = !build;
+  $('#preset-sizes').hidden = !build;
   $('#new-title').textContent = build ? 'New part made from shapes' : 'New case';
   f.elements.name.placeholder = build ? 'Knight for the chess set' : 'Weather station';
   f.elements.describe.placeholder = build
@@ -599,6 +611,12 @@ function newKind() {
     : 'An outdoor weather station with a temperature sensor poking out, mounted on a fence post. Rugged look, vents, my initials on the lid.';
 }
 for (const r of $$('#new-form input[name=kind]')) r.addEventListener('change', newKind);
+
+// A preset's usual height, and the heights it can be made at.
+function presetSize() {
+  const f = $('#new-form'), p = PRESETS.find((x) => x.key === f.elements.preset.value) || PRESETS[0];
+  Object.assign(f.elements.height, { min: p.height[0], max: p.height[1], value: p.height[2] });
+}
 
 $('#new-case').addEventListener('click', openNewSheet);
 $('#new-case-2').addEventListener('click', openNewSheet);
@@ -608,10 +626,11 @@ $('#new-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = e.target;
   const key = f.elements.board.value, build = f.elements.kind.value === 'build';
-  const name = f.elements.name.value.trim() || (build ? 'New part' : `${BOARDS[key].name} case`);
+  const name = f.elements.name.value.trim() || (build ? PRESETS.find((x) => x.key === f.elements.preset.value)?.name || 'New part' : `${BOARDS[key].name} case`);
   try {
     const describe = f.elements.describe.value.trim();
-    const p = await post('/projects', build ? { name, kind: 'build', design: newBuild() } : { name, kind: 'case', design: newDesign(key) }, 'The project could not be made.');
+    const start = build && presetBuild(f.elements.preset.value, { height: f.elements.height.value, printer: f.elements.printer.value });
+    const p = await post('/projects', build ? { name, kind: 'build', design: normalizeBuild(start).build } : { name, kind: 'case', design: newDesign(key) }, 'The project could not be made.');
     $('#new-sheet').hidden = true;
     f.reset();
     await loadList();

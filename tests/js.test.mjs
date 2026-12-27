@@ -9,7 +9,8 @@ import { FACINGS as FACINGS_ALL, applyEdits, corners, edges, editSolid, flats, n
 import { build, lidForPrinting } from '../public/js/enclosure.js';
 import { indexMesh, meshBounds, meshVolume, readStl, write3mf, writeStl, crc32, zip } from '../public/js/files.js';
 import { readModel, splitBodies } from '../public/js/import.js';
-import { makeBuild, newBuild, normalizeBuild, simplify, surface } from '../public/js/sculpt.js';
+import { distanceOf, makeBuild, normalizeBuild, piecesOf, simplify, surface } from '../public/js/sculpt.js';
+import { PRESETS, presetBuild } from '../public/js/presets.js';
 
 let passed = 0, failed = 0;
 const pending = [];
@@ -478,7 +479,7 @@ test('builds: every shape and way of joining them makes a closed mesh of the rig
   const lens = meshBounds(made.parts[2].positions);
   assert.ok(Math.abs(lens.max[2] - lens.min[2] - 6) < 0.1 && Math.abs(lens.max[0] - Math.sqrt(27)) < 0.1, 'an intersect keeps only the overlap');
   assert.equal(made.parts[3].positions.length, 0);
-  assert.match(made.notes[0], /Gone: nothing is left/);
+  assert.ok(made.notes.some((n) => /Gone: nothing is left/.test(n)), made.notes.join(' / '));
   assert.ok(made.parts[0].positions.length / 9 < 20000, 'simplified: ' + made.parts[0].positions.length / 9);
 });
 
@@ -490,9 +491,66 @@ test('builds: thin sheets still close, and simplifying keeps the shape', () => {
   assert.ok(few.length / 9 < ball.tris.length / 6, 'far fewer triangles');
   assert.equal(openEdgesIn(few), 0);
   assert.ok(Math.abs(meshVolume(few) - (4 / 3) * Math.PI * 125) < 314 * 0.03, 'within the tolerance all over: ' + meshVolume(few));
-  const piece = makeBuild(normalizeBuild(newBuild()).build, 'draft').parts[0].positions;
+  const piece = makeBuild(normalizeBuild(presetBuild('piece')).build, 'draft').parts[0].positions;
   assert.equal(openEdgesIn(piece), 0, 'the starting piece');
 });
+
+test('builds: parts in pieces, overlapping or touching are said; distances stay true past a cut', () => {
+  const made = makeBuild(normalizeBuild({ detail: 'draft', parts: [
+    { name: 'A', shapes: [{ shape: 'sphere', r: 5 }, { shape: 'sphere', r: 2, at: [10, 0, 0] }] },
+    { name: 'B', shapes: [{ shape: 'box', size: [4, 4, 4], at: [0, 0, 5] }] },
+    { name: 'C', shapes: [{ shape: 'box', size: [4, 4, 4], at: [0, 0, -9] }] },
+    { name: 'D', shapes: [{ shape: 'box', size: [4, 4, 4], at: [0, 0, -13] }] },
+  ] }).build);
+  assert.match(made.notes[0], /^A comes out as 2 separate pieces/);
+  assert.ok(made.notes.some((n) => /^A and B overlap \(by up to 1\.\d\d mm/.test(n)));
+  assert.ok(made.notes.some((n) => /^C and D touch/.test(n)));
+  assert.ok(!made.notes.some((n) => /A and C/.test(n)), 'apart by 2 mm: nothing to say');
+  assert.equal(piecesOf(made.parts[1].positions), 1);
+  // A ball's hollow with an opening: inside the opening, the distance is to the opening's wall, not the hollow's.
+  const f = distanceOf(normalizeBuild({ parts: [{ shapes: [{ shape: 'sphere', r: 5 }, { shape: 'sphere', r: 3.5, op: 'cut' }, { shape: 'capsule', from: [0, 0, 0], to: [0, 0, -8], r: 2.5, op: 'cut' }] }] }).build.parts[0]);
+  assert.ok(Math.abs(f(1.6, 0, -3.1) - 0.9) < 0.05, 'in the opening: ' + f(1.6, 0, -3.1));
+});
+
+test('builds: the mesh lies on the shapes, wide blends included (skipped shapes may not drop a blend)', () => {
+  const part = { name: 'Blob', shapes: [{ shape: 'ellipsoid', size: [10, 6, 11], at: [0, 0, 20] }, { shape: 'capsule', from: [0, 0, 0], to: [0, 0, 10], r: 6, r2: 8, blend: 4.5 },
+    { shape: 'sphere', r: 5, at: [0, 0, -3], blend: 2 }, { shape: 'sphere', r: 3, at: [0, 0, -3], op: 'cut' }] };
+  const { build } = normalizeBuild({ detail: 'draft', parts: [part] });
+  const f = distanceOf(build.parts[0]), p = makeBuild(build).parts[0].positions;
+  let worst = 0;
+  for (let i = 0; i < p.length; i += 3) worst = Math.max(worst, Math.abs(f(p[i], p[i + 1], p[i + 2])));
+  assert.ok(worst < 0.15, 'every point on the surface: ' + worst);
+});
+
+test('builds: the presets fit together at any height, on either printer', () => {
+  assert.deepEqual(PRESETS.map((p) => p.key), ['piece', 'kit', 'doll']);
+  for (const [key, height, printer] of [['piece', 30, 'fdm'], ['kit', 80, 'fdm'], ['kit', 160, 'resin'], ['doll', 90, 'resin'], ['doll', 220, 'fdm']]) {
+    const { build, problems } = normalizeBuild(presetBuild(key, { height, printer }));
+    assert.deepEqual(problems, [], key);
+    const made = makeBuild(build, 'preview');
+    assert.deepEqual(made.notes, [], `${key} ${height} ${printer}`);
+    for (const p of made.parts) assert.equal(openEdgesIn(p.positions), 0, `${key}: ${p.name} is closed`);
+    const all = meshBounds(concatAll(made.parts.map((p) => p.positions)));
+    assert.ok(Math.abs(all.max[2] - all.min[2] - height) < height * 0.05, `${key} is ${height} mm tall: ${all.max[2] - all.min[2]}`);
+    if (key !== 'piece') {
+      assert.equal(made.parts.length, 13);
+      const torso = build.parts.find((p) => p.name === 'Torso').shapes;
+      const gap = printer === 'resin' ? 0.15 : 0.3;
+      const ball = build.parts.find((p) => p.name === 'Left thigh').shapes.find((n) => n.name === 'Left hip ball');
+      const socket = build.parts.find((p) => p.name === 'Hips').shapes.find((n) => n.name === 'Left hip socket');
+      assert.ok(Math.abs(socket.r - ball.r - gap) < 0.011 && socket.at.join() === ball.at.join(), 'the ball sits in its socket with the gap');
+      assert.ok(torso.some((n) => n.name === 'Left shoulder slot' && n.op === 'cut'));
+    }
+  }
+  assert.equal(presetBuild('nothing'), null);
+});
+
+function concatAll(list) {
+  const out = new Float32Array(list.reduce((n, p) => n + p.length, 0));
+  let o = 0;
+  for (const p of list) { out.set(p, o); o += p.length; }
+  return out;
+}
 
 for (const run of pending) await run();
 console.log(`\n${passed} passed, ${failed} failed`);

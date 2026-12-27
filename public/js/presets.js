@@ -1,0 +1,222 @@
+// Starting recipes for parts made from shapes (sculpt.js): a game piece, a model kit (an original little robot) and a
+// posable doll. The kit and the doll share one skeleton of ball joints: the part further from the body carries a ball
+// on a neck, the part nearer it a socket (a rounded housing with a hollow for the ball plus a gap, an opening the neck
+// swings in, and a slot so it flexes to snap in). Gaps and walls follow the printer, not the size, so a bigger or
+// smaller figure still fits together; every body starts clear of the joint housing above it.
+
+export const PRESETS = [
+  { key: 'piece', name: 'Game piece', note: 'One piece on a round base: a pawn to reshape.', height: [20, 120, 30] },
+  { key: 'kit', name: 'Model kit', note: 'An original robot in 13 parts on ball joints.', height: [80, 300, 120] },
+  { key: 'doll', name: 'Posable doll', note: 'A doll in 13 parts on ball joints, like an artist\'s mannequin.', height: [90, 300, 140] },
+];
+
+export const PRINTERS = { fdm: 'Filament (FDM)', resin: 'Resin (SLA)' };
+
+const r2 = (n) => Math.round(n * 100) / 100;
+const P = (v) => v.map(r2);
+
+// What a printer needs: the gap round a ball, the housing's wall, the space between parts, the least ball and neck.
+function fitFor(printer) {
+  return printer === 'resin'
+    ? { gap: 0.15, wall: 1.2, clear: 0.5, ball: 1.6, neck: 0.75, slot: 0.5 }
+    : { gap: 0.3, wall: 1.6, clear: 0.8, ball: 2.2, neck: 1.0, slot: 0.8 };
+}
+
+// → a recipe, or null for an unknown preset. height: the whole figure's (or piece's) in mm.
+export function presetBuild(key, { height, printer = 'fdm' } = {}) {
+  const preset = PRESETS.find((p) => p.key === key);
+  if (!preset) return null;
+  const [lo, hi, dflt] = preset.height;
+  const h = Math.min(hi, Math.max(lo, Number(height) || dflt));
+  if (key === 'piece') return piece(h);
+  return figure(key, h, fitFor(printer), printer);
+}
+
+function piece(h) {
+  const s = h / 30;
+  return { format: 1, detail: 'normal', parts: [{ name: 'Piece', color: '#b8b8c0', shapes: [
+    { name: 'Base', shape: 'cylinder', r: r2(12.5 * s), h: r2(3 * s), round: r2(0.8 * s), at: [0, 0, r2(1.5 * s)] },
+    { name: 'Body', shape: 'lathe', profile: [[7, 3], [6, 6], [3.5, 14], [3, 18], [5, 20], [3, 21.5]].map(([r, z]) => [r2(r * s), r2(z * s)]), blend: r2(1 * s) },
+    { name: 'Head', shape: 'sphere', r: r2(4.5 * s), at: [0, 0, r2(25 * s)], blend: r2(1.2 * s) },
+  ] }] };
+}
+
+// ---- The kit and the doll ------------------------------------------------------------------------------------------
+
+// The skeleton at 122 mm tall (feet on z = 0, facing -y): joints {at, r (ball), up (the outer part is above it)}.
+// x of the shoulders and elbows differs: the kit's chest is wider.
+function skeleton(kit) {
+  const sx = kit ? 15.5 : 13, ex = kit ? 16 : 13.5;
+  return {
+    neck: { at: [0, 0, 96], r: 3.2, up: true },
+    waist: { at: [0, 0, 68], r: 3.6 },
+    shoulder: { at: [sx, 0, 90], r: 3 },
+    elbow: { at: [ex, 0, 67], r: 2.6 },
+    hip: { at: [5.2, 0, 52], r: 3.2 },
+    knee: { at: [5.5, 0, 30], r: 3 },
+    ankle: { at: [5.6, 0, 9.5], r: 2.6 },
+  };
+}
+
+function figure(key, height, fit, printer) {
+  const kit = key === 'kit';
+  const s = height / 122;
+  const sk = skeleton(kit);
+  // Joints at this size: the centre, ball, housing and neck radii, and which way the outer part goes (+1 up, -1 down).
+  const J = {};
+  for (const [name, j] of Object.entries(sk)) {
+    const r = Math.max(fit.ball, j.r * s);
+    const R = r + fit.gap + fit.wall, at = j.at.map((v) => v * s);
+    // A pair (left and right) keeps its housings apart at the middle, however small the figure.
+    if (at[0]) at[0] = Math.max(at[0], R + fit.clear / 2 + 0.1);
+    J[name] = { at, r, R, neck: Math.max(fit.neck, r * 0.5), dir: j.up ? 1 : -1 };
+  }
+  // Small figures: the arms hang clear of the hip housings, and the shoulders stay over the elbows.
+  {
+    const arm = (kit ? 3.6 : 2.2) * s, least = J.hip.at[0] + J.hip.R + fit.clear + arm + 0.2;
+    if (J.elbow.at[0] < least) { const d = least - J.elbow.at[0]; J.elbow.at[0] += d; J.shoulder.at[0] += d; }
+  }
+  const side = (j, x) => ({ ...j, at: [x * Math.abs(j.at[0]) || j.at[0], j.at[1], j.at[2]] });
+  // Where the outer part's body may start: clear of the housing by the space between parts, plus its own end radius.
+  const start = (j, end = 0) => j.at[2] + j.dir * (j.R + fit.clear + end);
+
+  // The ball and its neck, on the outer part, reaching to its body at z = to.
+  const ball = (name, j, to) => [
+    { name: name + ' ball', shape: 'sphere', r: r2(j.r), at: P(j.at) },
+    { name: name + ' neck', shape: 'capsule', from: P(j.at), to: P([j.at[0], j.at[1], to]), r: r2(j.neck), blend: 0.5 },
+  ];
+  // The housing on the inner part (added with the body), and the hollow, opening and slot (cut after it).
+  const housing = (name, j) => ({ name: name + ' housing', shape: 'sphere', r: r2(j.R), at: P(j.at), blend: r2(kit ? 0.6 : Math.max(1.2, 0.3 * j.R)) });
+  const socket = (name, j) => {
+    const open = Math.min(0.85 * j.r, j.neck + fit.gap + 0.6);
+    const away = [j.at[0], j.at[1], j.at[2] + j.dir * (j.R + 2)];
+    return [
+      { name: name + ' socket', shape: 'sphere', r: r2(j.r + fit.gap), at: P(j.at), op: 'cut' },
+      { name: name + ' opening', shape: 'capsule', from: P(j.at), to: P(away), r: r2(open), op: 'cut' },
+      { name: name + ' slot', shape: 'box', size: P([fit.slot, 2 * j.R + 1, j.R + 0.5]), at: P([j.at[0], j.at[1], j.at[2] + j.dir * (j.R + 0.5) / 2]), op: 'cut' },
+    ];
+  };
+
+  const C = kit
+    ? { body: '#d9dde3', trim: '#3d6fb6', joint: '#5b6270', head: '#d9dde3' }
+    : { body: '#e6c7a8', trim: '#e6c7a8', joint: '#d8b493', head: '#e6c7a8' };
+  const parts = [];
+
+  // Head (outer part of the neck).
+  {
+    const j = J.neck, bottom = start(j);
+    const shapes = kit
+      ? (() => {
+        const hh = 13 * s, c = bottom + hh / 2;
+        return [
+          { name: 'Helmet', shape: 'box', size: P([12 * s, 13 * s, hh]), round: r2(2.2 * s), at: P([0, 0, c]) },
+          { name: 'Visor', shape: 'box', size: P([9 * s, 3 * s, 2.4 * s]), round: r2(0.6 * s), at: P([0, -6.5 * s, c + 1.2 * s]), op: 'cut' },
+          { name: 'Crest', shape: 'extrude', outline: [[-4, 0], [4, 0], [0, 6]].map(([x, y]) => P([x * s, y * s])), h: r2(Math.max(1.2, 1.4 * s)), turn: [90, 0, 0], at: P([0, -1 * s, c + hh / 2 - 0.5 * s]) },
+          ...ball('Neck', j, bottom + 0.5),
+        ];
+      })()
+      : (() => {
+        const rz = 9 * s, c = bottom + rz;
+        return [
+          { name: 'Head', shape: 'ellipsoid', size: P([7.2 * s, 7.8 * s, rz]), at: P([0, 0.4 * s, c]) },
+          { name: 'Hair', shape: 'ellipsoid', size: P([7.8 * s, 8.2 * s, 8 * s]), at: P([0, 1.4 * s, c + 1.6 * s]), blend: r2(1.2 * s) },
+          { name: 'Nose', shape: 'ellipsoid', size: P([0.9 * s, 1 * s, 1.4 * s]), at: P([0, -7.2 * s, c - 0.6 * s]), blend: r2(0.8 * s) },
+          ...ball('Neck', j, bottom + 1),
+        ];
+      })();
+    parts.push({ name: 'Head', color: C.head, shapes });
+  }
+
+  // Torso: housings for the neck, both shoulders and the waist.
+  {
+    const L = side(J.shoulder, 1), Rt = side(J.shoulder, -1);
+    const body = kit
+      ? [
+        { name: 'Chest', shape: 'box', size: P([22 * s, 13 * s, 18 * s]), round: r2(2.5 * s), at: P([0, 0, 85 * s]) },
+        { name: 'Abdomen', shape: 'box', size: P([15 * s, 10 * s, 8 * s]), round: r2(2 * s), at: P([0, 0, 73 * s]) },
+        { name: 'Collar', shape: 'cylinder', r: r2(5 * s), h: r2(3 * s), at: P([0, 0, 94.5 * s]) },
+        { name: 'Backpack', shape: 'box', size: P([14 * s, 6 * s, 14 * s]), round: r2(2 * s), at: P([0, 8.5 * s, 86 * s]) },
+        { name: 'Shoulder bridge', shape: 'box', size: P([2 * J.shoulder.at[0], 7 * s, 5 * s]), round: r2(1.5 * s), at: P([0, 0, J.shoulder.at[2] + 1 * s]) },
+      ]
+      : [
+        { name: 'Chest', shape: 'ellipsoid', size: P([10 * s, 6 * s, 11 * s]), at: P([0, 0, 84 * s]) },
+        { name: 'Waist', shape: 'capsule', from: P([0, 0, 70 * s]), to: P([0, 0, 80 * s]), r: r2(6.4 * s), r2: r2(8 * s), blend: r2(4 * s) },
+        { name: 'Shoulders', shape: 'capsule', from: P([-J.shoulder.at[0], 0, J.shoulder.at[2] + 1.5 * s]), to: P([J.shoulder.at[0], 0, J.shoulder.at[2] + 1.5 * s]), r: r2(3.6 * s), blend: r2(2 * s) },
+      ];
+    const marks = kit
+      ? [{ name: 'Vents', shape: 'box', size: P([5 * s, 2 * s, 1.2 * s]), at: P([0, -6.5 * s, 86 * s]), repeat: { count: [1, 1, 3], step: [0, 0, 2.4 * s] }, op: 'cut' }]
+      : [];
+    parts.push({ name: 'Torso', color: C.body, shapes: [
+      ...body,
+      housing('Neck', J.neck), housing('Left shoulder', L), housing('Right shoulder', Rt), housing('Waist', J.waist),
+      ...socket('Neck', J.neck), ...socket('Left shoulder', L), ...socket('Right shoulder', Rt), ...socket('Waist', J.waist),
+      ...marks,
+    ] });
+  }
+
+  // Hips (outer part of the waist): housings for both hips.
+  {
+    const j = J.waist, top = start(j), L = side(J.hip, 1), Rt = side(J.hip, -1);
+    const body = kit
+      ? [
+        { name: 'Hips', shape: 'box', size: P([18 * s, 11 * s, 8 * s]), round: r2(2 * s), at: P([0, 0, top - 4 * s]) },
+        { name: 'Front plate', shape: 'box', size: P([7 * s, 2 * s, 8 * s]), round: r2(0.8 * s), at: P([0, -6 * s, top - 6 * s]), turn: [-12, 0, 0] },
+      ]
+      : [{ name: 'Hips', shape: 'ellipsoid', size: P([8.5 * s, 5.5 * s, 5.5 * s]), at: P([0, 0, top - 5.5 * s]) }];
+    parts.push({ name: 'Hips', color: kit ? C.trim : C.body, shapes: [
+      ...body, housing('Left hip', L), housing('Right hip', Rt),
+      ...socket('Left hip', L), ...socket('Right hip', Rt),
+      ...ball('Waist', j, top - 1),
+    ] });
+  }
+
+  // A limb segment: from the joint above (its ball) down to the joint below (its housing), or to a hand or a foot.
+  const limb = (name, color, from, to, wide, deep, extra = []) => {
+    const r0 = Math.min(wide, deep) / 2;
+    const top = start(from, kit ? 0 : r0 * 0.75);
+    const bottom = to ? to.at[2] : top - 10 * s;
+    const x0 = from.at[0], x1 = to ? to.at[0] : x0;
+    const body = kit
+      ? [{ name, shape: 'box', size: P([wide, deep, top - bottom]), round: r2(Math.min(wide, deep) * 0.22), at: P([(x0 + x1) / 2, 0, (top + bottom) / 2]) }]
+      : [{ name, shape: 'capsule', from: P([x0, 0, top]), to: P([x1, 0, bottom]), r: r2(r0 * 0.75), r2: r2(r0 * 0.62), blend: 1 }];
+    const name0 = name.replace(/ (upper arm|forearm|thigh|shin)$/, '');
+    return { name, color, shapes: [
+      ...body,
+      ...(to ? [housing(name0 + ' ' + to.name, to)] : []),
+      ...extra,
+      ...(to ? socket(name0 + ' ' + to.name, to) : []),
+      ...ball(name0 + ' ' + from.name, from, kit ? top + from.dir * 0.5 : top),
+    ] };
+  };
+
+  for (const [sideName, x] of [['Left', 1], ['Right', -1]]) {
+    const sh = { ...side(J.shoulder, x), name: 'shoulder' }, el = { ...side(J.elbow, x), name: 'elbow' };
+    const hp = { ...side(J.hip, x), name: 'hip' }, kn = { ...side(J.knee, x), name: 'knee' }, an = { ...side(J.ankle, x), name: 'ankle' };
+    parts.push(limb(`${sideName} upper arm`, C.body, sh, el, (kit ? 6.5 : 5.6) * s, (kit ? 6.5 : 5.6) * s,
+      kit ? [{ name: 'Shoulder armour', shape: 'box', size: P([7.5 * s, 9 * s, 6 * s]), round: r2(2 * s), at: P([el.at[0] + x * 0.8 * s, 0, start(sh) - 3.5 * s]) }] : []));
+    // Forearm with its hand.
+    {
+      const top = start(el, kit ? 0 : 2.3 * s * 0.75), wrist = top - 13 * s, hx = el.at[0] + x * 0.4 * s;
+      const hand = kit
+        ? [{ name: 'Fist', shape: 'box', size: P([5 * s, 6 * s, 6 * s]), round: r2(1.6 * s), at: P([hx, 0, wrist - 2.5 * s]) },
+          { name: 'Forearm', shape: 'box', size: P([7 * s, 7.5 * s, top - wrist]), round: r2(1.6 * s), at: P([el.at[0], 0, (top + wrist) / 2]) }]
+        : [{ name: 'Forearm', shape: 'capsule', from: P([el.at[0], 0, top]), to: P([hx, 0, wrist]), r: r2(2.2 * s), r2: r2(1.7 * s), blend: 1 },
+          { name: 'Hand', shape: 'ellipsoid', size: P([1.9 * s, 1.3 * s, 3.6 * s]), at: P([hx, -0.3 * s, wrist - 3 * s]), blend: r2(1 * s) },
+          { name: 'Thumb', shape: 'capsule', from: P([hx - x * 0.6 * s, -0.8 * s, wrist - 1.5 * s]), to: P([hx - x * 1 * s, -1.8 * s, wrist - 3.6 * s]), r: r2(Math.max(0.7, 0.65 * s)), blend: r2(0.5 * s) }];
+      parts.push({ name: `${sideName} forearm`, color: kit ? C.trim : C.body, shapes: [...hand, ...ball(`${sideName} elbow`, el, kit ? top - 0.5 : top)] });
+    }
+    parts.push(limb(`${sideName} thigh`, kit ? C.joint : C.body, hp, kn, (kit ? 8 : 7.6) * s, (kit ? 8.5 : 7.6) * s));
+    parts.push(limb(`${sideName} shin`, C.body, kn, an, (kit ? 8.5 : 6.4) * s, (kit ? 9.5 : 6.4) * s,
+      kit ? [{ name: 'Knee guard', shape: 'box', size: P([7 * s, 3 * s, 8 * s]), round: r2(1.2 * s), at: P([kn.at[0], -5 * s, start(kn) - 5 * s]) }] : []));
+    // Foot, standing on z = 0, toes toward -y.
+    {
+      const top = start(an);
+      const foot = kit
+        ? [{ name: 'Foot', shape: 'box', size: P([8.5 * s, 16 * s, top]), round: r2(Math.min(1.5 * s, top / 2.2)), at: P([an.at[0], -2.5 * s, top / 2]) }]
+        : [{ name: 'Foot', shape: 'box', size: P([6.2 * s, 14 * s, top]), round: r2(Math.min(1.8 * s, top / 2.2)), at: P([an.at[0], -2.5 * s, top / 2]) }];
+      parts.push({ name: `${sideName} foot`, color: kit ? C.trim : C.body, shapes: [...foot, ...ball(`${sideName} ankle`, an, top - 0.5)] });
+    }
+  }
+
+  return { format: 1, detail: 'normal', parts };
+}

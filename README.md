@@ -31,8 +31,15 @@ In a browser: `composer build && php -S 127.0.0.1:8191 -t public public/index.ph
   extruded outlines, text, and groups of them) added, cut or intersected in order, with smooth blends, mirrored copies
   and repeats; each named part prints as its own piece. xe-fab makes it into a smooth, closed mesh (never a gap, thin
   parts included) and simplifies it (flat and gently curved areas lose most of their triangles, within about 0.03 mm).
-  The view shows a draft at once and then the chosen detail (draft, normal or fine: how small a detail survives);
-  exports wait for it. The assistant writes the recipe; the panel lists its shapes and shows it as JSON to edit.
+  The view shows a coarse first look at once and then the chosen detail (draft, normal or fine: how small a detail
+  survives); exports wait for it. xe-fab says when a part comes out in separate pieces, or two parts overlap or touch.
+  The assistant writes the recipe; the panel lists its shapes and shows it as JSON to edit.
+- **Presets** (New…, made from shapes): a game piece; a model kit, an original robot in 13 parts (head, torso, hips,
+  upper arms, forearms with fists, thighs, shins, feet) on ball joints; a posable doll in the same 13 parts, like an
+  artist's mannequin. Choose the height and the printer: the joints' gaps (0.3 mm round each ball on FDM, 0.15 on
+  resin), walls and spacing follow the printer, not the size, so they fit at any height. Each joint is a ball on a neck
+  on the outer part and a socket with an opening and a flex slot on the inner one; the parts are placed assembled
+  (Apart in the view shows them separately; a slicer lays them out). Print the balls and sockets as separate parts.
   Projects made this way save as .xefab files too.
 - **Design** tab: the board's size, ports (switch each opening on or off, move or resize it) and mounting holes; the
   case's walls, gaps, standoffs and headroom; the lid (push-fit lip, or four M3 screws into corner posts); vents (lid,

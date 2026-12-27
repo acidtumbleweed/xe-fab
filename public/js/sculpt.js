@@ -17,7 +17,7 @@
 import { textSegments, TEXT_CHARS } from './marks.js';
 
 export const SHAPES = ['sphere', 'ellipsoid', 'box', 'cylinder', 'cone', 'capsule', 'torus', 'lathe', 'extrude', 'text', 'group'];
-export const DETAIL = { draft: 140, normal: 220, fine: 340 }; // grid cells across the biggest part's longest side
+export const DETAIL = { preview: 90, draft: 140, normal: 220, fine: 340 }; // grid cells across the biggest part's longest side (preview: the view's first look)
 const MAX_NODES = 400, MAX_COPIES = 2000, MAX_PARTS = 40, MAX_DEPTH = 6;
 
 const num = (v, lo, hi, dflt) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : dflt; };
@@ -25,14 +25,6 @@ const r3 = (n) => Math.round(n * 1000) / 1000;
 const vec = (v, dflt = [0, 0, 0]) => (Array.isArray(v) && v.length === 3 && v.every((n) => Number.isFinite(Number(n))) ? v.map((n) => r3(num(n, -2000, 2000, 0))) : dflt);
 
 // ---- Checking a recipe --------------------------------------------------------------------------------------------
-
-export function newBuild() {
-  return { format: 1, detail: 'normal', parts: [{ name: 'Piece', color: '#b8b8c0', shapes: [
-    { name: 'Base', shape: 'cylinder', r: 12.5, h: 3, round: 0.8, at: [0, 0, 1.5] },
-    { name: 'Body', shape: 'lathe', profile: [[7, 3], [6, 6], [3.5, 14], [3, 18], [5, 20], [3, 21.5]], blend: 1 },
-    { name: 'Head', shape: 'sphere', r: 4.5, at: [0, 0, 25], blend: 1.2 },
-  ] }] };
-}
 
 // Any recipe (the assistant's, the JSON fold's) → one that can be made, and what was changed to get there.
 export function normalizeBuild(raw) {
@@ -51,7 +43,7 @@ export function normalizeBuild(raw) {
     parts.push({ name, color: /^#[0-9a-f]{6}$/i.test(p.color || '') ? p.color.toLowerCase() : null, shapes });
   }
   if (!parts.length) problems.push('There are no parts to make.');
-  const detail = Object.hasOwn(DETAIL, src.detail) ? src.detail : 'normal';
+  const detail = ['draft', 'normal', 'fine'].includes(src.detail) ? src.detail : 'normal';
   return { build: { format: 1, detail, parts }, problems };
 }
 
@@ -301,12 +293,16 @@ function fold(list, x, y, z, far) {
   for (const n of list) {
     if (n.op === 'add') {
       const lb = boxDist(n.box, x, y, z);
-      if (lb >= d + n.k || lb >= far) { d = Math.min(d, lb); continue; }
+      // Beyond the blend's reach: no change. Both past `far`: a bound that stays past it (a blend of two values at least
+      // far and far + k apart never comes under far). Never skip only because the box is far: a wide blend reaches in.
+      if (lb >= d + n.k) continue;
+      if (d >= far && lb >= far + n.k) { d = Math.max(far, Math.min(d, lb) - n.k / 4); continue; }
       d = smin(d, nodeD(n, x, y, z, far), n.k);
     } else if (n.op === 'cut') {
       if (d >= far) continue;
+      // The box only bounds the cut from outside it (inside, the cut may be deep): skip only when outside and far.
       const lb = boxDist(n.box, x, y, z);
-      if (lb >= -d + n.k) continue;
+      if (lb > 0 && lb >= -d + n.k) continue;
       d = -smin(-d, nodeD(n, x, y, z, far), n.k);
     } else {
       if (d >= far) continue;
@@ -327,19 +323,83 @@ function nodeD(n, x, y, z, far) {
 // ---- Making ------------------------------------------------------------------------------------------------------
 
 // A checked recipe → {parts: [{name, color, positions}], notes, cell}. Every part's mesh is closed. detail overrides
-// the recipe's own (the view shows a draft first).
+// the recipe's own (the view shows a coarse 'preview' first).
 export function makeBuild(build, detail = build.detail) {
   const compiled = build.parts.map((p) => ({ p, list: p.shapes.map((n) => compile(n, I)) }));
   const boxes = compiled.map(({ list }) => { const b = [[Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]]; for (const n of list) if (n.op === 'add') grow(b, n.box); return b; });
-  const longest = Math.max(1, ...boxes.map((b) => Math.max(b[1][0] - b[0][0], b[1][1] - b[0][1], b[1][2] - b[0][2])));
+  // The grid follows the biggest part, or a third of the whole for many small ones (a figure in 13 parts).
+  const whole = [[Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]];
+  for (const b of boxes) grow(whole, b);
+  const side = (b) => Math.max(b[1][0] - b[0][0], b[1][1] - b[0][1], b[1][2] - b[0][2]);
+  const longest = Math.max(1, ...boxes.map(side), boxes.length > 1 ? side(whole) / 3 : 0);
   const cell = Math.min(2, Math.max(0.05, longest / (DETAIL[detail] || DETAIL.normal)));
   const notes = [];
   const parts = compiled.map(({ p, list }, i) => {
-    const positions = simplify(surface((x, y, z, far) => fold(list, x, y, z, far), boxes[i], cell), Math.max(0.01, Math.min(0.03, cell * 0.15)));
+    // Values past `far` are only bounds; a later blend wider than the gap would carry that to the surface.
+    const K = widest(list);
+    const positions = simplify(surface((x, y, z, far) => fold(list, x, y, z, far + K), boxes[i], cell), Math.max(0.01, Math.min(0.03, cell * 0.15)));
     if (!positions.length) notes.push(`${p.name}: nothing is left of it (cut away, or its shapes don't overlap what they intersect).`);
+    const pieces = piecesOf(positions);
+    if (pieces > 1) notes.push(`${p.name} comes out as ${pieces} separate pieces: overlap its shapes to join them, or make each a part of its own.`);
     return { name: p.name, color: p.color, positions };
   });
+  notes.push(...fits(compiled, parts, boxes));
   return { parts, notes, cell };
+}
+
+// The widest blend in a list of compiled nodes, groups included.
+function widest(list) {
+  let k = 0;
+  for (const n of list) {
+    k = Math.max(k, n.k);
+    for (const c of n.copies) if (c.list) k = Math.max(k, widest(c.list));
+  }
+  return k;
+}
+
+// A checked part's signed distance at a point (negative inside), for checks.
+export function distanceOf(part) {
+  const list = part.shapes.map((n) => compile(n, I));
+  return (x, y, z) => fold(list, x, y, z, Infinity);
+}
+
+// How many separate pieces a closed mesh is (triangles sharing points are one piece).
+export function piecesOf(p) {
+  const id = new Map(), up = [];
+  const find = (a) => { while (up[a] !== a) { up[a] = up[up[a]]; a = up[a]; } return a; };
+  const point = (i) => { const k = p[i] + ',' + p[i + 1] + ',' + p[i + 2]; let v = id.get(k); if (v === undefined) { v = up.length; up.push(v); id.set(k, v); } return v; };
+  for (let t = 0; t < p.length; t += 9) {
+    const a = find(point(t)), b = find(point(t + 3)), c = find(point(t + 6));
+    up[b] = a; up[find(c)] = a;
+  }
+  let n = 0;
+  for (let v = 0; v < up.length; v++) if (up[v] === v) n++;
+  return n;
+}
+
+// Parts that run into each other, or touch: each part's points measured against the other parts' shapes. Parts that
+// fit together (a peg in a socket, a ball in a joint, a head on a neck) need a gap between them.
+function fits(compiled, parts, boxes) {
+  const out = [];
+  const near = (a, b, m) => [0, 1, 2].every((k) => a[0][k] - m <= b[1][k] && b[0][k] - m <= a[1][k]);
+  for (let i = 0; i < parts.length; i++) for (let j = i + 1; j < parts.length; j++) {
+    if (!parts[i].positions.length || !parts[j].positions.length || !near(boxes[i], boxes[j], 0.1)) continue;
+    let least = Infinity, where = null;
+    for (const [from, to] of [[j, i], [i, j]]) {
+      const p = parts[from].positions, list = compiled[to].list, box = boxes[to];
+      const step = Math.max(1, Math.floor(p.length / 3 / 6000)) * 3;
+      for (let v = 0; v < p.length; v += step) {
+        const x = p[v], y = p[v + 1], z = p[v + 2];
+        if (x < box[0][0] - 0.1 || y < box[0][1] - 0.1 || z < box[0][2] - 0.1 || x > box[1][0] + 0.1 || y > box[1][1] + 0.1 || z > box[1][2] + 0.1) continue;
+        const d = fold(list, x, y, z, 1 + widest(list));
+        if (d < least) { least = d; where = [x, y, z]; }
+      }
+    }
+    const at = where && where.map((n) => Math.round(n * 10) / 10).join(', ');
+    if (least < -0.05) out.push(`${compiled[i].p.name} and ${compiled[j].p.name} overlap (by up to ${(-least).toFixed(2)} mm, near ${at}): parts that fit together need a gap.`);
+    else if (least < 0.05) out.push(`${compiled[i].p.name} and ${compiled[j].p.name} touch (near ${at}): leave a gap if they're to move, come apart or print in place.`);
+  }
+  return out;
 }
 
 // The surface of a distance function inside a box: marching tetrahedra on a grid of `h` (each cube cut into the same
@@ -463,7 +523,7 @@ export function simplify({ verts, tris }, tol) {
   }
   const tol2 = tol * tol, version = new Int32Array(nv);
   // Candidates in parallel arrays (cost, ends and their versions, the point), and a heap of their numbers.
-  let cap = 1 << 16, used = 0, size = 0;
+  let cap = 1 << 16, used = 0, size = 0, bulk = false;
   let rc = new Float64Array(cap), re = new Int32Array(cap * 4), rp = new Float64Array(cap * 3), heap = new Int32Array(cap);
   function push(c, a, b, x, y, z) {
     if (used === cap) {
@@ -476,6 +536,7 @@ export function simplify({ verts, tris }, tol) {
     const r = used++;
     rc[r] = c; re[r * 4] = a; re[r * 4 + 1] = b; re[r * 4 + 2] = version[a]; re[r * 4 + 3] = version[b]; rp[r * 3] = x; rp[r * 3 + 1] = y; rp[r * 3 + 2] = z;
     let i = size++;
+    if (bulk) { heap[i] = r; return; }
     while (i > 0) { const p = (i - 1) >> 1; if (rc[heap[p]] <= c) break; heap[i] = heap[p]; i = p; }
     heap[i] = r;
   }
@@ -509,7 +570,22 @@ export function simplify({ verts, tris }, tol) {
   // Marks for the link check. (A point's list of triangles can still hold ones collapsed away: `alive` says.)
   const mark = new Int32Array(nv);
   let stamp = 0;
+  // Every edge once, then the heap made in one go (cheaper than pushing each).
+  bulk = true;
   for (let t = 0; t < nt; t++) for (let k = 0; k < 3; k++) { const a = T[t * 3 + k], b = T[t * 3 + (k + 1) % 3]; if (a < b) consider(a, b); }
+  bulk = false;
+  for (let i = (size >> 1) - 1; i >= 0; i--) {
+    const r = heap[i], c = rc[r];
+    let j = i;
+    for (;;) {
+      const l = 2 * j + 1;
+      if (l >= size) break;
+      const m = l + 1 < size && rc[heap[l + 1]] < rc[heap[l]] ? l + 1 : l;
+      if (rc[heap[m]] >= c) break;
+      heap[j] = heap[m]; j = m;
+    }
+    heap[j] = r;
+  }
   while (size) {
     const r = pop();
     const a = re[r * 4], b = re[r * 4 + 1];

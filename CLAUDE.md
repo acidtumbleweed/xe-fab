@@ -56,10 +56,18 @@ build/ by `composer build`), plain ES modules in public/js (no build step, no pa
   is the checker (problems said); `makeBuild` folds signed distances (bounds, never more than the truth: box culling and
   block skipping rely on it; smooth min for blends), meshes by marching tetrahedra (`surface`: Kuhn split, so always
   closed, thin sheets too; surface nets weren't) and `simplify`s (quadric edge collapse, link check, ≤ 26 triangles round
-  a point, flip check). Cell = longest part side / `DETAIL`; the page makes a draft, then the recipe's detail, in
+  a point, flip check). Cell = the biggest part's longest side (or a third of the whole) / `DETAIL`; the page makes a `preview`, then the recipe's detail, in
   `sculpt-worker.js` (`makeBuildAsync` stops a stale run). main.js shows a build as a model (`model.format` 'build',
   `isParts`), smooth normals (`viewer.smoothNormals`); `recipe-panel.js` lists it; .xefab files carry {kind: build, build,
-  parts}. Assistant: task `build`, `SYSTEM_BUILD` + `BUILD` + `MAKING_BUILD`, replies {"build", "parts"?}.
+  parts}. Assistant: task `build`, `SYSTEM_BUILD` + `BUILD` + `MAKING_BUILD`, replies {"build", "parts"?}. makeBuild's
+  notes: `piecesOf` (a part in several pieces) and `fits` (parts overlapping or touching, each part's points against
+  the others' distances). A cut may only be skipped outside its box (inside, it can be deep): skipping it there made
+  distances too small (meshes stayed right, checks didn't). Values past `far` are only bounds, so a later blend wider than the gap carried
+  the error to the surface (a rim on the doll): makeBuild folds with `far` + the part's `widest` blend, and an add is
+  skipped only beyond its blend's reach. `presets.js`: piece, kit, doll; the kit and doll share
+  `skeleton()` and `figure()` (ball on the outer part, housing/socket/opening/slot on the inner; gaps and walls by
+  printer, absolute; bodies start clear of the housing above; pairs kept apart at the middle). Tests make every preset
+  at several heights and printers and expect no notes.
 - **Weapons**: `Assistant::WEAPONS` goes into every system prompt (cases, builds, models). Keep it whole: no weapons,
   parts, accessories or replicas; figures and model vehicles only with weapons moulded on, simplified, non-working and
   clearly miniature.

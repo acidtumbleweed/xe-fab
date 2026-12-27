@@ -21,7 +21,7 @@ export function recipePanel({ onChange }) {
   }
 
   function draw(problems) {
-    const detail = el('select', { class: 'select small', 'aria-label': 'How fine the mesh is', title: 'How fine the mesh is when exported (the view shows a draft first). Finer keeps small details: text, faces, thin parts.',
+    const detail = el('select', { class: 'select small', 'aria-label': 'How fine the mesh is', title: 'How fine the mesh is when exported (the view shows a coarse first look before it). Finer keeps small details: text, faces, thin parts.',
       onchange: (e) => onChange({ ...build, detail: e.target.value }) },
       ...[['draft', 'Draft mesh'], ['normal', 'Normal mesh'], ['fine', 'Fine mesh']].map(([v, t]) => el('option', { value: v, selected: build.detail === v }, t)));
     const area = el('textarea', { class: 'input mono small', rows: '14', spellcheck: 'false', 'aria-label': 'The recipe as JSON' });
