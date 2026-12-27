@@ -1,7 +1,7 @@
 // A model's edits under its parts (Parts tab): each one described, switched off or on, removed; all of them as JSON
 // to change by hand. The assistant writes them (model-edits.js has the format); this is where a person sees them.
 
-import { el } from './dom.js';
+import { ask, el } from './dom.js';
 
 const AXIS = { '+x': 'right (+x)', '-x': 'left (−x)', '+y': 'back (+y)', '-y': 'front (−y)', '+z': 'top (+z)', '-z': 'bottom (−z)' };
 
@@ -60,7 +60,7 @@ export function editsPanel({ onChange }) {
         el('button', { type: 'button', class: 'button small icon', title: 'Remove this change', 'aria-label': 'Remove ' + e.name, onclick: () => onChange(edits.filter((_, k) => k !== i)) }, '×')))),
       ...notes.map((n) => el('p', { class: 'note small' }, n)),
       el('div', { class: 'row' },
-        edits.length ? el('button', { type: 'button', class: 'button small', onclick: () => { if (confirm('Remove all the changes? The model goes back to the file as it came.')) onChange([]); } }, 'Remove all') : '',
+        edits.length ? el('button', { type: 'button', class: 'button small', onclick: async () => { if (await ask('Remove all the changes? The model goes back to the file as it came.', 'Remove all', { danger: true })) onChange([]); } }, 'Remove all') : '',
         el('span', { class: 'spacer' })),
       fold);
   }

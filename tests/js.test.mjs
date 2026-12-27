@@ -2,7 +2,7 @@
 // (JS_SHARD=1/4 runs every fourth test from the first, so four runs side by side do them all; `node tests/js.all.mjs`.)
 import assert from 'node:assert/strict';
 import { BOARDS } from '../public/js/boards.js';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { box, cylinder, fromTriangles, openEdgesIn, roundedBox } from '../public/js/csg.js';
 import { FACES, newDesign, normalize, measure } from '../public/js/design.js';
 import { markSolids } from '../public/js/marks.js';
@@ -567,6 +567,13 @@ test('builds: ellipsoids and lofts have true distances, lofts go through their s
   assert.ok(finer[1] > plain[1] * 1.5, `a small part with its own detail is finer: ${finer[1]} against ${plain[1]}`);
   assert.equal(finer[0], plain[0], 'the others stay as they are');
   assert.match(normalizeBuild({ parts: [{ shapes: [{ shape: 'loft', sections: [{ at: [0, 0, 0], size: [1, 1] }] }] }] }).problems.join(), /two sections/);
+});
+
+test('page: every preset has its picture, and questions are asked in the page', () => {
+  const root = new URL('../public/', import.meta.url);
+  for (const { key } of PRESETS) assert.ok(readFileSync(new URL(`img/presets/${key}.webp`, root)).length > 1000, key);
+  // The launcher's own message box locks the window up.
+  for (const f of readdirSync(new URL('js/', root)).filter((n) => n.endsWith('.js'))) assert.doesNotMatch(readFileSync(new URL(`js/${f}`, root), 'utf8'), /dialog\.message\(|\bconfirm\(/, f);
 });
 
 test('builds: the presets fit together at any height, for each process', () => {

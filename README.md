@@ -35,7 +35,7 @@ In a browser: `composer build && php -S 127.0.0.1:8191 -t public public/index.ph
   survives); exports wait for it. xe-fab says when a part comes out in separate pieces, or two parts overlap or touch.
   The assistant writes the recipe; the panel lists its shapes and shows it as JSON to edit. Each part is made on its
   own and kept, so moving or turning a part (its `at` and `turn`) or a brush stroke on one remakes only what changed.
-- **Presets** (New…, made from shapes): a game piece; a model kit, an original robot in 13 parts (head, torso, hips,
+- **Presets** (pictured on the start screen, and in New… under a doll, figure, kit or game piece): a game piece; a model kit, an original robot in 13 parts (head, torso, hips,
   upper arms, forearms with fists, thighs, shins, feet) on ball joints; a posable doll in the same 13 parts, like an
   artist's mannequin. Choose the height and the process the print service will use: nylon (MJF/SLS: tough and springy,
   the best for snap joints), resin (SLA: finest detail; ask for a tough resin) or filament (FDM: cheapest). The joints'

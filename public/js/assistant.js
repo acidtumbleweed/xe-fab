@@ -6,7 +6,7 @@
 // go with each message when the agent can see them.
 
 import { api, get, post, remove } from './api.js';
-import { el } from './dom.js';
+import { ask as confirmed, el } from './dom.js';
 
 const MAX_PICTURES = 4;
 const PICTURE_SIZE = 1568; // the longest side sent: what vision models look at anyway
@@ -364,7 +364,7 @@ export function assistantPanel(root, host) {
 
   async function clearChat() {
     if (!projectId || !messages.length || busy) return;
-    if (!confirm('Forget this conversation and its pictures? The design stays as it is.')) return;
+    if (!await confirmed('Forget this conversation and its pictures? The design stays as it is.', 'Forget', { danger: true })) return;
     try {
       await remove(`/projects/${projectId}/chat`);
       messages = [];

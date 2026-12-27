@@ -22,6 +22,22 @@ export function el(tag, props = {}, ...children) {
   return node;
 }
 
+// A yes/no question in the page itself → true or false (Esc = no). Never the desktop's message box
+// (phpxe.dialog.message): the launcher shows it from the thread that draws the window, which locks up for good.
+export function ask(question, yes, { danger = false } = {}) {
+  return new Promise((answer) => {
+    const box = el('dialog', { class: 'ask', 'aria-labelledby': 'ask-text' },
+      el('p', { id: 'ask-text' }, question),
+      el('div', { class: 'row end' },
+        el('button', { type: 'button', class: 'button', autofocus: true, onclick: () => box.close('') }, 'Cancel'),
+        el('button', { type: 'button', class: danger ? 'button danger' : 'button primary', onclick: () => box.close('yes') }, yes)));
+    box.addEventListener('keydown', (e) => e.stopPropagation()); // the page's own keys wait
+    box.addEventListener('close', () => { box.remove(); answer(box.returnValue === 'yes'); });
+    document.body.append(box);
+    box.showModal();
+  });
+}
+
 // Tabs: buttons with [data-tab=name] inside `bar`, panels with [data-panel=name] inside `root`. Remembers the last one.
 export function tabs(bar, root, storageKey, onChange) {
   const buttons = $$('[data-tab]', bar);

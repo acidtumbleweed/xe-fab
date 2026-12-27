@@ -10,7 +10,7 @@ import { assistantPanel } from './assistant.js';
 import { BOARDS } from './boards.js';
 import { newDesign, normalize } from './design.js';
 import { designForm } from './design-form.js';
-import { $, $$, el, store, tabs } from './dom.js';
+import { $, $$, ask, el, store, tabs } from './dom.js';
 import { build, lidForPrinting } from './enclosure.js';
 import { meshBounds, meshVolume, write3mf, writeStl } from './files.js';
 import { concat, formatOf, readModel } from './import.js';
@@ -510,6 +510,7 @@ async function openProject(id) {
     form.set(null);
     await showModel(p);
   }
+  if (current !== p) return; // deleted, or another opened, while it was being made
   assistant.open(p);
   viewer.fit();
   drawList();
@@ -742,32 +743,40 @@ function setTitle() {
 
 // ---- New, duplicate, delete -----------------------------------------------------------------------------------------
 
-function openNewSheet() {
-  const box = $('#board-choices');
+// `preset`: the start screen's choice, already made in the sheet.
+function openNewSheet(preset = '') {
+  const box = $('#board-choices'), f = $('#new-form');
   if (!box.querySelector('input')) {
     let first = true;
     for (const [key, b] of Object.entries(BOARDS)) {
       box.append(el('label', { class: 'board-choice' },
-        el('input', { type: 'radio', name: 'board', value: key, checked: first }),
+        el('input', { type: 'radio', name: 'board', value: key, defaultChecked: first }),
         el('span', {}, el('strong', {}, b.name), el('span', { class: 'muted small' }, ` ${b.width} × ${b.depth} mm`))));
       first = false;
     }
   }
   $('#describe-field').hidden = assistant.status().state !== 'on';
+  if (preset) f.elements.kind.value = 'build';
   newKind();
+  if (preset) f.elements.preset.value = preset;
+  presetSize();
   $('#new-sheet').hidden = false;
-  $('#new-form').elements.name.focus();
+  f.elements.name.focus();
 }
 
-// The sheet asks for a board for a case; for something made from shapes, only a name and a description.
+const presetPicture = (p) => el('img', { src: `/img/presets/${p.key}.webp`, alt: '', width: 400, height: 500 });
+for (const p of PRESETS) {
+  $('#start-presets').append(el('button', { type: 'button', class: 'preset-card', title: p.note, onclick: () => openNewSheet(p.key) }, presetPicture(p), el('strong', {}, p.name)));
+}
+
+// The sheet asks for a board for a case; for something made from shapes, a preset, its size and how it's made.
 function newKind() {
   const f = $('#new-form'), build = f.elements.kind.value === 'build';
-  const box = $('#preset-choices');
+  const box = $('#preset-cards');
   if (!box.querySelector('input')) {
     for (const [i, p] of PRESETS.entries()) {
-      box.append(el('label', { class: 'board-choice' },
-        el('input', { type: 'radio', name: 'preset', value: p.key, checked: i === 0, onchange: presetSize }),
-        el('span', {}, el('strong', {}, p.name), el('span', { class: 'muted small' }, ' ' + p.note))));
+      box.append(el('label', { class: 'preset-card' },
+        el('input', { type: 'radio', name: 'preset', value: p.key, defaultChecked: i === 0, onchange: presetSize }), presetPicture(p), el('strong', {}, p.name)));
     }
     const proc = f.elements.process;
     for (const [key, p] of Object.entries(PROCESSES)) proc.append(el('option', { value: key }, p.name));
@@ -775,7 +784,7 @@ function newKind() {
     presetSize();
   }
   $('#board-choices').hidden = build;
-  box.hidden = !build;
+  $('#preset-choices').hidden = !build;
   $('#preset-sizes').hidden = !build;
   processNote();
   $('#new-title').textContent = build ? 'New part made from shapes' : 'New case';
@@ -803,12 +812,13 @@ function processNote() {
 function presetSize() {
   const f = $('#new-form'), p = PRESETS.find((x) => x.key === f.elements.preset.value) || PRESETS[0];
   Object.assign(f.elements.height, { min: p.height[0], max: p.height[1], value: p.height[2] });
+  $('#preset-note').textContent = p.note;
   $('#height-label').textContent = p.figure ? 'For a figure (mm tall)' : 'Height (mm)';
   processNote();
 }
 
-$('#new-case').addEventListener('click', openNewSheet);
-$('#new-case-2').addEventListener('click', openNewSheet);
+$('#new-case').addEventListener('click', () => openNewSheet());
+$('#new-case-2').addEventListener('click', () => openNewSheet());
 $('#open-file-2').addEventListener('click', () => openFile());
 $('#new-cancel').addEventListener('click', () => { $('#new-sheet').hidden = true; });
 $('#new-sheet').addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#new-sheet').hidden = true; });
@@ -855,9 +865,7 @@ $('#duplicate').addEventListener('click', async () => {
 
 $('#delete').addEventListener('click', async () => {
   if (!current) return;
-  const question = `Delete “${current.name}”? Its design and order notes go too.`;
-  const yes = window.phpxe ? await window.phpxe.dialog.message(question, { buttons: 'yesno', kind: 'warning' }) : confirm(question);
-  if (!yes) return;
+  if (!await ask(`Delete “${current.name}”? Its design and order notes go too.`, 'Delete', { danger: true })) return;
   pending = null;
   try {
     await remove('/projects/' + current.id, 'The project could not be deleted.');
@@ -866,6 +874,8 @@ $('#delete').addEventListener('click', async () => {
     return;
   }
   current = null;
+  buildRun++; editRun++; // what's still being made isn't wanted
+  busy('');
   shapes = null;
   model = null;
   viewer.clear();

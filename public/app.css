@@ -179,7 +179,8 @@ body:not(.is-model) #spread { display: none; }
 }
 .stage-info:empty { display: none; }
 .stage-info .note { color: var(--warn); }
-.stage-empty { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; text-align: center; padding: 30px; max-width: 540px; margin: auto; gap: 4px; }
+body:not(.has-project) .stage canvas { visibility: hidden; }
+.stage-empty { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; text-align: center; padding: 30px; max-width: 640px; margin: auto; gap: 4px; overflow: auto; }
 .stage-empty .empty-mark { color: var(--accent); opacity: 0.8; margin-bottom: 6px; }
 .stage-empty p { color: var(--muted); }
 .row.center { justify-content: center; margin-top: 6px; }
@@ -248,12 +249,29 @@ details.group summary { cursor: pointer; color: var(--muted); margin-bottom: 8px
 
 /* ---- Sheet and toast */
 .sheet { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.55); display: grid; place-items: center; z-index: 10; }
-.sheet-box { width: min(560px, 92vw); max-height: 86vh; overflow: auto; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 18px; display: grid; gap: 10px; }
+.sheet-box { width: min(600px, 92vw); max-height: 86vh; overflow: auto; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 18px; display: grid; gap: 10px; }
 .boards { border: 0; padding: 0; margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .boards legend { font-size: 11px; color: var(--muted); margin-bottom: 4px; }
 .board-choice { display: flex; gap: 8px; align-items: center; padding: 7px 8px; border: 1px solid var(--border); border-radius: var(--radius); cursor: pointer; }
 .board-choice:has(input:checked) { border-color: #2d5684; background: var(--accent-bg); }
 .board-choice span { display: grid; }
+#preset-choices { grid-template-columns: 1fr; }
+#preset-choices[hidden] { display: none; }
+#preset-note { margin: 0; min-height: 2.6em; }
+.start-title { font-size: 11px; font-weight: 500; color: var(--muted); margin: 22px 0 6px; }
+.preset-cards { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; width: 100%; }
+.preset-card {
+  display: grid; justify-items: center; gap: 6px; padding: 0 0 7px; overflow: hidden; position: relative; font: inherit; font-size: 12px; text-align: center;
+  color: var(--text); background: none; border: 1px solid var(--border); border-radius: var(--radius); cursor: pointer;
+}
+.preset-card img { display: block; width: 100%; height: auto; }
+.preset-card input { position: absolute; opacity: 0; }
+.preset-card:hover { border-color: #2d5684; }
+.preset-card:has(input:checked) { border-color: var(--accent); background: var(--accent-bg); }
+.preset-card:focus-visible, .preset-card:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ask { width: min(400px, 92vw); margin: auto; padding: 18px; color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
+.ask::backdrop { background: rgba(0, 0, 0, 0.55); }
+.ask p { margin: 0 0 14px; overflow-wrap: anywhere; }
 .toast {
   position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 20; max-width: 80vw;
   background: var(--raised); border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 14px; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.4);

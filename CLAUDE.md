@@ -87,7 +87,8 @@ build/ by `composer build`), plain ES modules in public/js (no build step, no pa
   parts, accessories or replicas; figures and model vehicles only with weapons moulded on, simplified, non-working and
   clearly miniature.
 - **Server** (`src/App.php`, API list at its top): projects (`Projects.php`, temp file + rename, ids 16 hex), model
-  files in `models/`. Paths on disk only from dialogs answered in PHP (`Files::Save/Open`) or the install's openUrl
+  files in `models/`. Questions: `ask` (dom.js), in the page; never `phpxe.dialog.message` (it locks the window up, launcher 0.5.33) or
+  `confirm`. Paths on disk only from dialogs answered in PHP (`Files::Save/Open`) or the install's openUrl
   (`/open?path=` → the page → POST /files/import), and only .xefab and the model kinds (`Files::MODELS`), checked by content. Data folder =
   phpxe-desktop's, else storage/, `XEFAB_DATA` overrides. No mbstring.
 - **Workspace** (index.html, app.css): title bar, tool rail, projects pane | resizer | stage | resizer | inspector
