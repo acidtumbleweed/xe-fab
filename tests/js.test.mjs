@@ -549,22 +549,27 @@ test('builds: the presets fit together at any height, for each process', () => {
   assert.ok(Math.abs(knee(tuned, 'Left thigh', 'Left knee socket') - knee(tuned, 'Left shin', 'Left knee ball') - 0.3) < 0.011);
 });
 
-test('builds: the joint test has five sockets at five gaps, two balls in them, and clean fits', () => {
-  for (const [height, process, gap] of [[140, 'nylon'], [80, 'resin'], [300, 'fdm', 0.4]]) {
-    const raw = presetBuild('joints', { height, process, gap });
-    const { build, problems } = normalizeBuild(raw);
+test('builds: the joint test has a row of five sockets for each joint size, a ball for each, and clean fits', () => {
+  for (const [height, process, gap, rows] of [[140, 'nylon', undefined, 'SML'], [80, 'nylon', undefined, 'SL'], [90, 'resin', undefined, 'SML'], [300, 'fdm', 0.4, 'SML']]) {
+    const { build, problems } = normalizeBuild(presetBuild('joints', { height, process, gap }));
     assert.deepEqual(problems, [], `${height} ${process}`);
-    const plate = build.parts[0].shapes, ball = build.parts[1].shapes.find((s) => s.name === 'Ball');
-    const gaps = plate.filter((s) => /^Socket /.test(s.name)).map((s) => Math.round((s.r - ball.r) * 100));
-    const mid = Math.round((gap || { nylon: 0.25, resin: 0.2, fdm: 0.35 }[process]) * 100);
-    assert.deepEqual(gaps, [mid - 10, mid - 5, mid, mid + 5, mid + 10]);
-    assert.deepEqual(plate.filter((s) => s.shape === 'text').map((s) => s.text), gaps.map(String), 'each socket says its gap');
+    assert.deepEqual(build.parts.map((p) => p.name), ['Socket plate', ...[...rows].map((r) => 'Ball ' + r)]);
+    const plate = build.parts[0].shapes, mid = Math.round((gap || { nylon: 0.25, resin: 0.2, fdm: 0.35 }[process]) * 100);
+    const sizes = [];
+    for (const [k, row] of [...rows].entries()) {
+      const ball = build.parts[k + 1].shapes.find((s) => s.name === 'Ball');
+      sizes.push(ball.r);
+      const gaps = plate.filter((s) => s.name.startsWith('Socket ' + row)).map((s) => Math.round((s.r - ball.r) * 100));
+      assert.deepEqual(gaps, [mid - 10, mid - 5, mid, mid + 5, mid + 10], `row ${row}`);
+      assert.equal(build.parts[k + 1].shapes.find((s) => s.name === 'Size').text, row, 'the handle says its size');
+    }
+    assert.ok(sizes.every((r, i) => !i || r > sizes[i - 1]), 'smaller to bigger');
+    assert.deepEqual(plate.filter((s) => s.name.startsWith('Gap ')).map((s) => s.text), [-10, -5, 0, 5, 10].map((d) => String(mid + d)), 'the gaps are engraved');
     const made = makeBuild(build, 'preview');
     assert.deepEqual(made.notes, [], `${height} ${process}`);
-    assert.deepEqual(made.parts.map((p) => p.name), ['Socket plate', 'Ball A', 'Ball B']);
     for (const p of made.parts) assert.equal(openEdgesIn(p.positions), 0, p.name + ' closed');
   }
-  assert.match(presetNotes('joints', { height: 140, process: 'resin' }), /10 = 0\.10 mm, 15 = 0\.15 mm, 20 = 0\.20 mm, 25 = 0\.25 mm, 30 = 0\.30 mm/);
+  assert.match(presetNotes('joints', { height: 140, process: 'resin' }), /S: 6\.0 mm balls, for the elbows and ankles; M: 6\.9 mm balls.*10 = 0\.10 mm, 15 = 0\.15 mm, 20 = 0\.20 mm, 25 = 0\.25 mm, 30 = 0\.30 mm/);
   assert.match(presetNotes('doll', { process: 'nylon', gap: 0.3 }), /gap of 0\.30 mm/);
 });
 

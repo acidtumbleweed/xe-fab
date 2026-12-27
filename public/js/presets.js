@@ -9,7 +9,7 @@ export const PRESETS = [
   { key: 'piece', name: 'Game piece', note: 'One piece on a round base: a pawn to reshape.', height: [20, 120, 30] },
   { key: 'kit', name: 'Model kit', note: 'An original robot in 13 parts on ball joints.', height: [80, 300, 120] },
   { key: 'doll', name: 'Posable doll', note: 'A doll in 13 parts on ball joints, like an artist\'s mannequin.', height: [90, 300, 140] },
-  { key: 'joints', name: 'Joint test', note: 'Five sockets at five gaps and two balls, sized for a figure: order it with the figure, or first.', height: [80, 300, 140], figure: true },
+  { key: 'joints', name: 'Joint test', note: 'Sockets at five gaps for the figure\'s small, middle and large joints, with a ball for each: order it with the figure, or first.', height: [80, 300, 140], figure: true },
 ];
 for (const p of PRESETS) if (p.key === 'kit' || p.key === 'doll') p.joints = true;
 
@@ -61,9 +61,11 @@ export function presetNotes(key, options = {}) {
   const how = PROCESSES[set.process].name, g = set.fit.gap;
   if (key === 'joints') {
     const gaps = testGaps(g).map((v) => `${Math.round(v * 100)} = ${v.toFixed(2)} mm`).join(', ');
-    return `Joint test for a ${set.h} mm figure made in ${how}. The number by each socket is the gap round the ball in hundredths of a millimetre (${gaps}). ` +
-      'Push a ball into each socket and turn it: choose the socket the ball snaps into and that holds a pose without being hard to move. ' +
-      'Make the figure with that gap (Joint gap in New…, or ask the assistant to change the joints\' gaps).';
+    const rows = testRows(set.h, set.fit).map((r) => `${r.label}: ${(2 * r.r).toFixed(1)} mm balls, for the ${r.joints}`).join('; ');
+    return `Joint test for a ${set.h} mm figure made in ${how}. A row of sockets for each size of joint the figure has (${rows}), with a ball for each, its letter on the handle. ` +
+      `The numbers in front are the gap round the ball in hundredths of a millimetre, the same in every row (${gaps}). ` +
+      'Push each ball into every socket of its row and turn it: choose the socket it snaps into and that holds a pose without being hard to move. ' +
+      'If one gap suits every row, make the figure with it (Joint gap in New…). If the small joints want a different gap from the big ones, ask the assistant to set the gaps joint by joint.';
   }
   return `Made for ${how}, ${set.h} mm tall. Ball joints with a gap of ${g.toFixed(2)} mm round each ball${g === FITS[set.process].gap ? ' (the usual for it)' : ''}. ` +
     'Order each part as it is; the balls snap into the sockets (warm nylon or tough resin first if one is tight).';
@@ -71,36 +73,57 @@ export function presetNotes(key, options = {}) {
 
 const testGaps = (g) => [-0.1, -0.05, 0, 0.05, 0.1].map((d) => Math.max(0.05, Math.round((g + d) * 100) / 100));
 
-// Five sockets in a row on a plate, each with its gap engraved in front (hundredths of a mm), and two balls on handles
-// sitting in the second and fourth, all at the size of a figure's middle joints (knees, shoulders).
+// The joint sizes a figure has (ball radius at 122 mm tall, before the process's least): S for elbows and ankles, M for
+// shoulders and knees, L for the waist (the neck and hips are between M and L).
+const JOINT_SIZES = [['S', 2.6, 'elbows and ankles'], ['M', 3, 'shoulders and knees'], ['L', 3.6, 'waist (the neck and hips are a little smaller)']];
+
+// The rows a joint test has at this height: a size whose ball comes out the same as the one before (the process's
+// least ball, on a small figure) is left out.
+function testRows(height, fit) {
+  const s = height / 122, rows = [];
+  for (const [label, r0, joints] of JOINT_SIZES) {
+    const r = r2(Math.max(fit.ball, r0 * s));
+    if (!rows.length || r > rows[rows.length - 1].r + 0.04) rows.push({ label, r, joints });
+    else rows[rows.length - 1].joints += ', ' + joints;
+  }
+  return rows;
+}
+
+// A plate with a row of five sockets for each joint size (S, M, L, front to back), the gaps engraved in front of the
+// first row (hundredths of a mm, the same in every row) and each row's letter at its left; a ball on a handle for each
+// size, its letter on top, sitting in the middle socket of its row.
 function jointTest(height, fit) {
-  const s = height / 122, r = Math.max(fit.ball, 3 * s), neck = Math.max(fit.neck, r * 0.5);
-  const gaps = testGaps(fit.gap), Rmax = r + Math.max(...gaps) + fit.wall;
-  const t = 2.5, zc = t + Rmax - 0.8, pitch = 2 * Rmax + 3, size = fit.wall >= 1.6 ? 4 : 3; // FDM: bigger numbers
+  const gaps = testGaps(fit.gap), gmax = Math.max(...gaps), rows = testRows(height, fit);
+  for (const row of rows) { row.neck = Math.max(fit.neck, row.r * 0.5); row.R = row.r + gmax + fit.wall; }
+  const big = rows[rows.length - 1].R, t = 2.5, pitch = 2 * big + 3, size = fit.wall >= 1.6 ? 4 : 3; // FDM: bigger numbers
   const xs = gaps.map((_, i) => (i - 2) * pitch);
-  const plate = [{ name: 'Plate', shape: 'box', size: P([5 * pitch, 2 * Rmax + 9, t]), round: 0.8, at: P([0, -3, t / 2]) }];
-  const sockets = gaps.flatMap((g, i) => {
-    const R = r + g + fit.wall, open = Math.min(0.85 * r, neck + g + 0.6), at = [xs[i], 0, zc];
-    return [
-      { name: `Housing ${i + 1}`, shape: 'sphere', r: r2(R), at: P(at), blend: 0.8 },
-      { name: `Socket ${i + 1}`, shape: 'sphere', r: r2(r + g), at: P(at), op: 'cut' },
-      { name: `Opening ${i + 1}`, shape: 'capsule', from: P(at), to: P([at[0], 0, zc + R + 2]), r: r2(open), op: 'cut' },
-      { name: `Slot ${i + 1}`, shape: 'box', size: P([fit.slot, 2 * R + 1, R + 0.5]), at: P([at[0], 0, zc + (R + 0.5) / 2]), op: 'cut' },
-      { name: `Gap ${i + 1}`, shape: 'text', text: String(Math.round(g * 100)), size, stroke: size === 4 ? 0.8 : 0.6, depth: 1.2, at: P([at[0], -(Rmax + 4), t]), op: 'cut' },
-    ];
-  });
-  const ball = (name, i) => {
-    const R = r + gaps[i] + fit.wall, at = [xs[i], 0, zc], start = zc + R + fit.clear, hr = Math.max(3, 1.2 * r);
-    return { name, color: '#3d6fb6', shapes: [
-      { name: 'Ball', shape: 'sphere', r: r2(r), at: P(at) },
-      { name: 'Neck', shape: 'capsule', from: P(at), to: P([at[0], 0, start + 0.5]), r: r2(neck), blend: 0.5 },
-      { name: 'Handle', shape: 'cylinder', r: r2(hr), h: 3, round: 0.6, at: P([at[0], 0, start + 1.5]) },
+  let y = 0;
+  rows.forEach((row, k) => { if (k) y += rows[k - 1].R + row.R + 3; row.y = y; row.zc = t + row.R - 0.8; });
+  const front = -(rows[0].R + 2 + size + 1.5), back = y + big + 1.5, left = xs[0] - big - size - 3, right = xs[4] + big + 1.5;
+  const shapes = [{ name: 'Plate', shape: 'box', size: P([right - left, back - front, t]), round: 0.8, at: P([(left + right) / 2, (front + back) / 2, t / 2]) }];
+  gaps.forEach((g, i) => shapes.push({ name: `Gap ${i + 1}`, shape: 'text', text: String(Math.round(g * 100)), size, stroke: size === 4 ? 0.8 : 0.6, depth: 1.2, at: P([xs[i], -(rows[0].R + 1.5 + size / 2), t]), op: 'cut' }));
+  for (const row of rows) {
+    shapes.push({ name: `Row ${row.label}`, shape: 'text', text: row.label, size, stroke: size === 4 ? 0.8 : 0.6, depth: 1.2, at: P([xs[0] - row.R - 1.5 - size / 2, row.y, t]), op: 'cut' });
+    gaps.forEach((g, i) => {
+      const R = row.r + g + fit.wall, open = Math.min(0.85 * row.r, row.neck + g + 0.6), at = [xs[i], row.y, row.zc], n = `${row.label}${i + 1}`;
+      shapes.push(
+        { name: `Housing ${n}`, shape: 'sphere', r: r2(R), at: P(at), blend: 0.8 },
+        { name: `Socket ${n}`, shape: 'sphere', r: r2(row.r + g), at: P(at), op: 'cut' },
+        { name: `Opening ${n}`, shape: 'capsule', from: P(at), to: P([at[0], at[1], row.zc + R + 2]), r: r2(open), op: 'cut' },
+        { name: `Slot ${n}`, shape: 'box', size: P([fit.slot, 2 * R + 1, R + 0.5]), at: P([at[0], at[1], row.zc + (R + 0.5) / 2]), op: 'cut' },
+      );
+    });
+  }
+  const balls = rows.map((row) => {
+    const R = row.r + gaps[2] + fit.wall, at = [xs[2], row.y, row.zc], start = row.zc + R + fit.clear, hr = r2(Math.max(3, 1.2 * row.r)), hs = Math.min(size, hr * 1.1);
+    return { name: `Ball ${row.label}`, color: '#3d6fb6', shapes: [
+      { name: 'Ball', shape: 'sphere', r: row.r, at: P(at) },
+      { name: 'Neck', shape: 'capsule', from: P(at), to: P([at[0], at[1], start + 0.5]), r: r2(row.neck), blend: 0.5 },
+      { name: 'Handle', shape: 'cylinder', r: hr, h: 3, round: 0.6, at: P([at[0], at[1], start + 1.5]) },
+      { name: 'Size', shape: 'text', text: row.label, size: r2(hs), stroke: r2(Math.max(0.6, hs / 6)), depth: 1.2, at: P([at[0], at[1], start + 3]), op: 'cut' },
     ] };
-  };
-  return { format: 1, detail: 'fine', parts: [
-    { name: 'Socket plate', color: '#b8b8c0', shapes: [...plate, ...sockets] },
-    ball('Ball A', 1), ball('Ball B', 3),
-  ] };
+  });
+  return { format: 1, detail: 'fine', parts: [{ name: 'Socket plate', color: '#b8b8c0', shapes }, ...balls] };
 }
 
 function piece(h) {
