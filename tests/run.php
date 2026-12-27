@@ -209,8 +209,10 @@ test('the assistant: a model\'s context lists its straight edges for rounding', 
     $context = (new ReflectionMethod(XeFab\Assistant::class, 'Context'))->invoke(null, $p, ['parts' => [[
         'name' => 'Case', 'min' => [-16, -19.5, 0], 'max' => [16, 19.5, 60], 'size' => [32, 39, 60], 'volume' => 19660,
         'edges' => [['axis' => 'y', 'at' => [16, 60], 'from' => -16.5, 'to' => 16.5, 'corner' => 'outside', 'toward' => '+x+z', 'angle' => 90]],
+        'corners' => [['axis' => 'z', 'at' => [16, 19.5], 'toward' => '+x+y', 'radius' => 3, 'from' => 0, 'to' => 60]],
     ]]]);
     same(true, str_contains($context, '- part 0: outside edge along y at x = 16, z = 60, from -16.5 to 16.5, toward +x+z, 90°'));
+    same(true, str_contains($context, '- part 0: corner along z where x = 16 and y = 19.5 meet, radius about 3, from 0 to 60, toward +x+y'));
 });
 
 test('the assistant: asking again drops the failed answers, not the question', function () {

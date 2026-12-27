@@ -12,7 +12,7 @@ import { build, lidForPrinting } from './enclosure.js';
 import { meshBounds, meshVolume, write3mf, writeStl } from './files.js';
 import { concat, formatOf, readModel } from './import.js';
 import { editsPanel } from './edits-panel.js';
-import { applyEditsAsync, boundsOf, edges, flats, normalizeEdits } from './model-edits.js';
+import { applyEditsAsync, boundsOf, corners, edges, flats, normalizeEdits } from './model-edits.js';
 import { partsPanel } from './parts-panel.js';
 import { loadImage, sectionTile, sheet } from './pictures.js';
 import { STATUSES, orderForm } from './order-form.js';
@@ -76,7 +76,7 @@ function modelFacts() {
   return {
     parts: model.parts.map((p, i) => {
       const b = boundsOf(p.raw);
-      return { name: partsList.nameOf(i), min: b.min, max: b.max, size: p.info.size, volume: p.info.volume, hidden: partsList.hidden(i), flats: i < 8 ? flats(p.raw, 14) : [], edges: i < 8 ? edges(p.raw, 24) : [] };
+      return { name: partsList.nameOf(i), min: b.min, max: b.max, size: p.info.size, volume: p.info.volume, hidden: partsList.hidden(i), flats: i < 8 ? flats(p.raw, 14) : [], edges: i < 8 ? edges(p.raw, 24) : [], corners: i < 8 ? corners(p.raw, 12) : [] };
     }),
     edits: current.edits || [],
     problems: [...modelEdits.problems, ...modelEdits.notes],

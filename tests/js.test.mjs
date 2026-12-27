@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { box, cylinder, fromTriangles, openEdgesIn, roundedBox } from '../public/js/csg.js';
 import { FACES, newDesign, normalize, measure } from '../public/js/design.js';
 import { markSolids } from '../public/js/marks.js';
-import { FACINGS as FACINGS_ALL, applyEdits, edges, editSolid, flats, normalizeEdits, section } from '../public/js/model-edits.js';
+import { FACINGS as FACINGS_ALL, applyEdits, corners, edges, editSolid, flats, normalizeEdits, section } from '../public/js/model-edits.js';
 import { build, lidForPrinting } from '../public/js/enclosure.js';
 import { indexMesh, meshBounds, meshVolume, readStl, write3mf, writeStl, crc32, zip } from '../public/js/files.js';
 import { readModel, splitBodies } from '../public/js/import.js';
@@ -399,6 +399,30 @@ test('stitching: what comes out is welded in 32-bit floats, and a closed mesh is
   const again = fromTriangles(a).watertight();
   assert.equal(openEdgesIn(again), 0);
   assert.ok(Math.abs(meshVolume(again) - meshVolume(a)) < 1e-6);
+});
+
+test('model edits: rounded corners are found and squared off; parts stretch and shorten where only walls cross', () => {
+  const c = roundedBox(0, 0, 32, 39, 3, 0, 60).watertight();
+  const cs = corners(c);
+  assert.equal(cs.length, 4);
+  assert.deepEqual(cs.find((x) => x.toward === '+x+y'), { axis: 'z', at: [16, 19.5], toward: '+x+y', radius: 3, from: 0, to: 60 });
+  const sq = applyEdits(c, normalizeEdits(cs.map((x) => ({ op: 'square', ...x, size: 3.3 }))).edits);
+  const added = meshVolume(sq.positions) - meshVolume(c), ideal = 4 * (1 - Math.PI / 4) * 9 * 60;
+  assert.ok(added > ideal * 0.95 && added < ideal * 1.1 && openEdgesIn(sq.positions) === 0, `${added} vs ${ideal}`);
+  const b = meshBounds(sq.positions);
+  assert.ok(Math.abs(b.max[0] - 16) < 1e-4 && Math.abs(b.max[1] - 19.5) < 1e-4, 'flush with the walls');
+  assert.deepEqual(edges(sq.positions).filter((e) => e.axis === 'z').map((e) => e.at).sort(), [[-16, -19.5], [-16, 19.5], [16, -19.5], [16, 19.5]], 'its new sharp edges are where the walls meet');
+  // A hollow case with a boss on one wall: shortened and lengthened across its plain middle, refused across the boss.
+  const shell = roundedBox(0, 0, 32, 39, 3, 0, 60).subtract(roundedBox(0, 0, 28, 35, 1.5, 2, 58)).union(cylinder(0, 0, 4, 0, 4).rotateX(-90).translate(0, 15.5, 30)).watertight();
+  for (const [axis, at, by, size] of [['z', 40, -10, 50], ['y', 0, -8, 31], ['y', 0, 6, 45], ['z', 10, 5, 65]]) {
+    const out = applyEdits(shell, normalizeEdits([{ name: 'S', op: 'stretch', part: 0, axis, at, by }]).edits);
+    const bb = meshBounds(out.positions), k = 'xyz'.indexOf(axis);
+    assert.ok(Math.abs(bb.max[k] - bb.min[k] - size) < 1e-3 && openEdgesIn(out.positions) === 0 && out.notes.length === 0, `${axis} ${at} ${by}: ${out.notes}`);
+  }
+  const blocked = applyEdits(shell, normalizeEdits([{ name: 'S', op: 'stretch', part: 0, axis: 'z', at: 28, by: -4 }]).edits);
+  assert.match(blocked.notes[0], /isn't a wall along z/);
+  assert.equal(blocked.positions, shell);
+  assert.match(applyEdits(shell, normalizeEdits([{ name: 'S', op: 'stretch', part: 0, axis: 'z', at: 70, by: 5 }]).edits).notes[0], /doesn't cross the part/);
 });
 
 test('model edits: flat surfaces and sections say where the part is', () => {

@@ -16,6 +16,11 @@ export function editsPanel({ onChange }) {
       if (e.by.some((n) => n)) bits.push(`moved by (${e.by.map((n) => +n.toFixed(2)).join(', ')})`);
       return 'the whole part ' + bits.join(', then ');
     }
+    if (e.op === 'stretch') return e.by > 0 ? `${e.by} mm put in at ${e.axis} = ${e.at}: everything beyond moves on` : `${-e.by} mm taken out from ${e.axis} = ${e.at} to ${+(e.at - e.by).toFixed(3)}: everything beyond moves back`;
+    if (e.op === 'square') {
+      const [a, b] = { x: ['y', 'z'], y: ['x', 'z'], z: ['x', 'y'] }[e.axis];
+      return `the rounded corner along ${e.axis} where ${a} = ${e.at[0]} and ${b} = ${e.at[1]} meet, filled out sharp (${e.from} to ${e.to})`;
+    }
     if (e.face) return `${e.op === 'round' ? `radius ${e.size}` : `${e.size} wide`}, all round the rim of the ${AXIS[e.face]} face at ${e.face[1]} = ${e.at}`;
     if (e.op === 'round' || e.op === 'chamfer') {
       const [a, b] = { x: ['y', 'z'], y: ['x', 'z'], z: ['x', 'y'] }[e.axis];
@@ -43,7 +48,7 @@ export function editsPanel({ onChange }) {
     root.replaceChildren(
       el('h3', {}, 'Changes'),
       el('p', { class: 'muted small' }, edits.length
-        ? 'Shapes added to or cut from the parts, edges rounded, and parts moved, in this order. The file stays as it came; exports carry the changes.'
+        ? 'Shapes added to or cut from the parts, edges rounded, corners squared, parts stretched and moved, in this order. The file stays as it came; exports carry the changes.'
         : 'None. Ask the assistant to change the model (move a mount, fill a hole, add a boss, move a part, engrave a name), or write edits as JSON.'),
       ...(busy ? [el('p', { class: 'muted small' }, el('span', { class: 'spinner', 'aria-hidden': 'true' }), ' Making the changes…')] : []),
       el('ul', { class: 'edit-list' }, ...edits.map((e, i) => el('li', { class: 'edit' + (e.off ? ' off' : '') },

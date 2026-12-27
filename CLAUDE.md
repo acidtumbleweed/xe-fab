@@ -39,7 +39,11 @@ build/ by `composer build`), plain ES modules in public/js (no build step, no pa
   round|chamfer, axis, at [a, b], toward "+x+y", from, to, size, corner outside|inside} (a straight edge: a prism of
   square-minus-arc, stopping 0.05 mm short of the ends) or {op round|chamfer, face, at, size} (a convex face's whole
   rim: a ring lofted through insets of its outline, shifted a few µm off the facet edges). Tools cross the faces at ~10°
-  (radius 1.5 % bigger), never tangent: tangency leaves slivers. `edges()` lists sharp straight edges for the agent; `normalizeEdits` is the
+  (radius 1.5 % bigger), never tangent: tangency leaves slivers. {op square, axis, at, toward, from, to, size} fills a
+  rounded outside corner sharp (a triangle prism flush with the walls and end faces, its long side in the material);
+  {op stretch, part, axis, at, by} puts a slab in (moves points beyond) or takes one out (`splitAt` both planes, drops
+  what's between, moves the rest back, stitched again), refused with where unless only walls along the axis cross.
+  `edges()` lists sharp straight edges and `corners()` rounded corners (from flats stopping short) for the agent; `normalizeEdits` is the
   checker, `applyEdits` makes them in order with `subtractLocal`/`unionLocal` (csg.js: faces away from the tool pass
   through untouched; plain BSP ops split a dense mesh's every face and leave slivers), rebuilding with micron nudges
   when not closed. Run in `edits-worker.js` (module worker; falls back to the page). main.js: part.orig (file) → raw
