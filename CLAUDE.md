@@ -76,8 +76,8 @@ build/ by `composer build`), plain ES modules in public/js (no build step, no pa
   the error to the surface (a rim on the doll): makeBuild folds with `far` + the part's `widest` blend, and an add is
   skipped only beyond its blend's reach. `presets.js`: piece, kit, doll, fashion (`fashion-doll.js`: an
   original woman, written at 284 mm and scaled; one body divided by seam planes, so torso and limb share the skin; seams
-  through the shoulder and hip balls, cups and `bend` slots at elbows and knees; the face placed on `skin(x, z)`, lips = tapered rolls (lofts along x); blends of two cells or more, or none: between is ragged; bald for a
-  wig; its suit is moulded on: keep it plain, no anatomical detail), joints (the joint test: a row of five sockets at `testGaps` per `testRows` size (S, M, L from `JOINT_SIZES`), gaps engraved, a ball per row; its
+  through the shoulder and hip balls, cups and `bend` slots at elbows and knees; wrists and ankles: the limb's end is a `dome` round its socket, the hand or foot a `dish` under it, `tilt` slots; fingers too thin for joints; the face placed on `skin(x, z)`, lips = tapered rolls (lofts along x); blends of two cells or more, or none: between is ragged; bald for a
+  wig; one skin colour all over, so no outfit is spoiled: keep the body smooth and plain, no anatomical detail), joints (the joint test: a row of five sockets at `testGaps` per `testRows` size (S, M, L from `JOINT_SIZES`), gaps engraved, a ball per row; its
   `presetNotes` go in the project's notes; `gap` overrides the process's usual for any figure); the kit and doll share
   `skeleton()` and `figure()` (ball on the outer part, housing/socket/opening/slot on the inner; gaps and walls by
   process (`FITS`: nylon, resin, fdm; `PROCESSES` names them and sets the order's material: the person orders from print

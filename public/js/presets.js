@@ -11,7 +11,7 @@ export const PRESETS = [
   { key: 'piece', name: 'Game piece', note: 'One piece on a round base: a pawn to reshape.', height: [20, 120, 30] },
   { key: 'kit', name: 'Model kit', note: 'An original robot in 13 parts on ball joints.', height: [80, 300, 120] },
   { key: 'doll', name: 'Posable doll', note: 'A doll in 13 parts on ball joints, like an artist\'s mannequin.', height: [90, 300, 140] },
-  { key: 'fashion', name: 'Fashion doll', note: 'A realistic woman in a moulded-on bodysuit, with a sculpted face and a bald head for a wig: 10 parts on ball joints.', height: [200, 400, DOLL_HEIGHT] },
+  { key: 'fashion', name: 'Fashion doll', note: 'A realistic woman to dress, one colour all over, with a sculpted face and a bald head for a wig: 14 parts on ball joints, hands and feet too.', height: [200, 400, DOLL_HEIGHT] },
   { key: 'joints', name: 'Joint test', note: 'Sockets at five gaps for the figure\'s small, middle and large joints, with a ball for each: order it with the figure, or first.', height: [80, 300, 140], figure: true },
 ];
 for (const p of PRESETS) if (['kit', 'doll', 'fashion'].includes(p.key)) p.joints = true;
@@ -73,7 +73,7 @@ export function presetNotes(key, options = {}) {
   }
   if (key === 'fashion') {
     const s = set.h / DOLL_HEIGHT;
-    return `Fashion doll for ${how}, ${set.h} mm tall, on ball joints with a gap of ${g.toFixed(2)} mm. In the model, knees and elbows bend about 70° before parts meet, the arms and legs turn on their slanted seams (she sits with her knees apart), and the head turns all the way and nods a little; not tried on a print. ` +
+    return `Fashion doll for ${how}, ${set.h} mm tall, on ball joints with a gap of ${g.toFixed(2)} mm. In the model, knees and elbows bend about 70° before parts meet, the arms and legs turn on their slanted seams (she sits with her knees apart), the head turns all the way and nods a little, hands turn and bend about 50° toward the palm, and feet turn and point about 40°; not tried on a print. The wrist's pins are the thinnest part: don't force them. ` +
       `The head is bald for a wig: about ${Math.round(81 * s)} mm round (${(81 * s / 25.4).toFixed(1)} in), above the ears. Eyes are smooth for painting irises; brows and lips are for paint too. ` +
       'Small parts and paint: not for children under 3, and a toy to sell needs its own safety testing.';
   }

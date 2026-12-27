@@ -599,7 +599,7 @@ test('builds: the presets fit together at any height, for each process', () => {
 for (const [height, process] of [[200, 'resin'], [290, 'nylon'], [400, 'fdm']]) test(`builds: the fashion doll fits together, ${height} mm in ${process}`, () => {
   const { build, problems } = normalizeBuild(presetBuild('fashion', { height, process }));
   assert.deepEqual(problems, []);
-  assert.deepEqual(build.parts.map((p) => p.name), ['Torso', 'Left thigh', 'Right thigh', 'Left shin', 'Right shin', 'Left upper arm', 'Right upper arm', 'Left forearm', 'Right forearm', 'Head']);
+  assert.deepEqual(build.parts.map((p) => p.name), ['Torso', 'Left thigh', 'Right thigh', 'Left shin', 'Right shin', 'Left foot', 'Right foot', 'Left upper arm', 'Right upper arm', 'Left forearm', 'Right forearm', 'Left hand', 'Right hand', 'Head']);
   const made = makeBuild(build, 'draft');
   assert.deepEqual(made.notes, []);
   for (const p of made.parts) assert.equal(openEdgesIn(p.positions), 0, `${p.name} is closed`);
@@ -616,17 +616,25 @@ for (const [height, process] of [[200, 'resin'], [290, 'nylon'], [400, 'fdm']]) 
       assert.ok(least > -0.12, `${joint} at ${deg}°: ${least}`);
     }
   }
-  // An arm swings both ways about its slanted seam without catching the ribs.
-  const arm = build.parts.find((p) => p.name === 'Left upper arm'), ribs = distanceOf(build.parts[0]), q = made.parts.find((p) => p.name === arm.name).positions;
-  const o = arm.shapes.find((n) => n.name === 'Left shoulder ball').at, neck = arm.shapes.find((n) => n.name === 'Left shoulder neck'), long = Math.hypot(...neck.to.map((v, i) => v - neck.from[i])), u = neck.to.map((v, i) => (v - neck.from[i]) / long);
-  for (const deg of [-30, 30, 90]) {
-    const c = Math.cos((deg * Math.PI) / 180), s = Math.sin((deg * Math.PI) / 180);
-    let least = Infinity;
-    for (let i = 0; i < q.length; i += 3) {
-      const v = [q[i] - o[0], q[i + 1] - o[1], q[i + 2] - o[2]], d = v[0] * u[0] + v[1] * u[1] + v[2] * u[2], x = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
-      least = Math.min(least, ribs(...o.map((w, k) => w + v[k] * c + x[k] * s + u[k] * d * (1 - c))));
+  // Arms swing both ways about their slanted seams without catching the ribs; hands and feet turn and tilt. A joint turns
+  // about its own axis (tilt null), or tilts so that its neck goes toward `tilt`.
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], norm = (v) => v.map((n) => n / Math.hypot(...v));
+  for (const [outer, joint, inner, tilt, angles] of [
+    ['Left upper arm', 'Left shoulder', 'Torso', null, [-30, 30, 90]],
+    ['Left hand', 'Left wrist', 'Left forearm', null, [60, 180]], ['Left hand', 'Left wrist', 'Left forearm', [-1, 0, 0], [40]],
+    ['Left foot', 'Left ankle', 'Left shin', null, [60, 180]], ['Left foot', 'Left ankle', 'Left shin', [0, 1, 0], [30]],
+  ]) {
+    const part = build.parts.find((p) => p.name === outer), f = distanceOf(build.parts.find((p) => p.name === inner)), q = made.parts.find((p) => p.name === outer).positions;
+    const o = part.shapes.find((n) => n.name === `${joint} ball`).at, neck = part.shapes.find((n) => n.name === `${joint} neck`), axis = norm(neck.to.map((v, i) => v - neck.from[i])), u = tilt ? norm(cross(axis, tilt)) : axis;
+    for (const deg of angles) {
+      const c = Math.cos((deg * Math.PI) / 180), s = Math.sin((deg * Math.PI) / 180);
+      let least = Infinity;
+      for (let i = 0; i < q.length; i += 3) {
+        const v = [q[i] - o[0], q[i + 1] - o[1], q[i + 2] - o[2]], d = v[0] * u[0] + v[1] * u[1] + v[2] * u[2], x = cross(u, v);
+        least = Math.min(least, f(...o.map((w, k) => w + v[k] * c + x[k] * s + u[k] * d * (1 - c))));
+      }
+      assert.ok(least > -0.12, `${joint}${tilt ? ' tilted' : ''} at ${deg}°: ${least}`);
     }
-    assert.ok(least > -0.12, `the arm at ${deg}°: ${least}`);
   }
 });
 
