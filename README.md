@@ -42,6 +42,10 @@ In a browser: `composer build && php -S 127.0.0.1:8191 -t public public/index.ph
   gaps (0.25 mm round each ball for nylon, 0.2 for resin, 0.35 for FDM), walls and spacing follow the process, not the
   size, so they fit at any height; the process becomes the order's material. The gaps are the services' usual
   tolerances, not tuned on a print.
+- **Fashion doll** (a preset): an original, fairly realistic woman, 290 mm tall (200 to 400), in a moulded-on bodysuit:
+  a sculpted face, ears, hands and feet, a smooth bald head for a wig, 10 parts on ball joints. In the model, knees and
+  elbows bend about 70°, arms and legs turn on slanted seams, the head turns and nods a little. Brows, irises and lips are
+  for paint.
 - **Joint test** (a preset): a plate with a row of five sockets for each size of joint a figure has (S: elbows and
   ankles, M: shoulders and knees, L: the waist), at gaps 0.1 mm either side of the usual (or of a gap you give),
   engraved in hundredths of a millimetre, and a ball on a handle for each size (its letter on top), for the height you
@@ -164,5 +168,5 @@ from pictures are guesses, and it says so.
 ## Tests
 
 ```bash
-composer test            # php tests/run.php + node tests/js.test.mjs
+composer test            # php tests/run.php + node tests/js.all.mjs
 ```

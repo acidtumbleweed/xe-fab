@@ -52,25 +52,32 @@ build/ by `composer build`), plain ES modules in public/js (no build step, no pa
   sections with rulers and sheets of views.
 - **Builds** (kind "build", `sculpt.js`; the recipe is kept as the project's `design`): {format 1, detail draft|normal|
   fine, parts: [{name, color?, at?, turn?, shapes: [node]}]}, a node = {shape (sphere ellipsoid box cylinder cone capsule
-  torus lathe extrude text stroke group), sizes, at?, turn? [rx, ry, rz], op add|cut|intersect, blend?, mirror?,
+  torus lathe loft extrude text stroke group), sizes, at?, turn? [rx, ry, rz], op add|cut|intersect, blend?, mirror?,
   repeat?}. A part's at/turn place its mesh after it's made (`placed`; `own()`'s order: x, y, z turns, then the move). `normalizeBuild`
   is the checker (problems said); `makeBuild` folds signed distances (bounds, never more than the truth: box culling and
-  block skipping rely on it; smooth min for blends), meshes by marching tetrahedra (`surface`: Kuhn split, so always
-  closed, thin sheets too; surface nets weren't) and `simplify`s (quadric edge collapse, link check, ≤ 26 triangles round
-  a point, flip check). Cell = `cellFor`: the biggest part's longest side in its own frame (or, for several, the cube root of their boxes'
-  volumes, if bigger) / `DETAIL`, so placing parts never changes it. `makeBuildAsync` makes each part once per cell
-  (`makePart` in `sculpt-worker.js`, a new run stops a stale one) and keeps it (key: cell + shapes JSON, 300 kept), then
+  block skipping rely on it; smooth min for blends; `oval` = true ellipse/ellipsoid distance; `loft` = ovals through
+  sections, scaled by its slope), meshes by marching tetrahedra (`surface`: Kuhn split, so always closed, thin sheets too;
+  surface nets weren't), drops crumbs under 1 mm (`swept`), moves the points round creases to where their surfaces meet
+  (`sharpen`: least-squares planes, then `uncross` edges; without it rims are teeth), `simplify`s (a cheap sweep, then
+  quadric edge collapse; link check, ≤ 26 triangles round a point, flip check, and every merge measured against the shape
+  itself), puts slid points back (`settle`) and shades by the shape's own gradient (`shapeNormals`: one normal per point where it's smooth, else small round forms look faceted; per triangle at creases; `part.normals`, turned
+  with the part, never exported). `nearby` keeps a short list of shapes per block of space. Cell = `cellFor`: the biggest part's longest side in its own frame (or, for several, the cube root of their boxes'
+  volumes, if bigger) / `DETAIL`, so placing parts never changes it; a part's own `detail` (`cellOf`) is a finer grid for a head or hand. `makeBuildAsync` makes each part once per cell
+  (`makePart` in up to 4 `sculpt-worker.js`, a new run stops a stale one) and keeps it (key: cell + shapes JSON, 300 kept), then
   places them and checks fits (`fitNotes`); `prefer` returns kept parts at the finer detail (`whole` when all were), so
   a move or a stroke shows at once. The page asks for `preview` (preferring the recipe's detail), then the detail.
   `movedPart` (gizmo: by, or a turn about a point) and `strokeShape` (brush hits → a stroke node in the part's frame)
   are the tools' recipe changes; `distanceOf` is in the build's coordinates. main.js shows a build as a model (`model.format` 'build',
-  `isParts`), smooth normals (`viewer.smoothNormals`); `recipe-panel.js` lists it; .xefab files carry {kind: build, build,
+  `isParts`), `recipe-panel.js` lists it; .xefab files carry {kind: build, build,
   parts}. Assistant: task `build`, `SYSTEM_BUILD` + `BUILD` + `MAKING_BUILD`, replies {"build", "parts"?}. makeBuild's
   notes: `piecesOf` (a part in several pieces) and `fits` (parts overlapping or touching, each part's points against
   the others' distances). A cut may only be skipped outside its box (inside, it can be deep): skipping it there made
   distances too small (meshes stayed right, checks didn't). Values past `far` are only bounds, so a later blend wider than the gap carried
   the error to the surface (a rim on the doll): makeBuild folds with `far` + the part's `widest` blend, and an add is
-  skipped only beyond its blend's reach. `presets.js`: piece, kit, doll, joints (the joint test: a row of five sockets at `testGaps` per `testRows` size (S, M, L from `JOINT_SIZES`), gaps engraved, a ball per row; its
+  skipped only beyond its blend's reach. `presets.js`: piece, kit, doll, fashion (`fashion-doll.js`: an
+  original woman, written at 287 mm and scaled; one body divided by seam planes, so torso and limb share the skin; seams
+  through the shoulder and hip balls, cups and `bend` slots at elbows and knees; the face placed on `skin(x, z)`, lips = tapered rolls (lofts along x); blends of two cells or more, or none: between is ragged; bald for a
+  wig; its suit is moulded on: keep it plain, no anatomical detail), joints (the joint test: a row of five sockets at `testGaps` per `testRows` size (S, M, L from `JOINT_SIZES`), gaps engraved, a ball per row; its
   `presetNotes` go in the project's notes; `gap` overrides the process's usual for any figure); the kit and doll share
   `skeleton()` and `figure()` (ball on the outer part, housing/socket/opening/slot on the inner; gaps and walls by
   process (`FITS`: nylon, resin, fdm; `PROCESSES` names them and sets the order's material: the person orders from print
@@ -109,5 +116,5 @@ build/ by `composer build`), plain ES modules in public/js (no build step, no pa
   xe-agent thinks adaptively and thinking counts against max_tokens: keep `Assistant::ROOM` generous (a small cap
   gives empty answers). Empty or failed answers are `error` + `retry` (left out of later turns); mode `again` drops
   them (`Chats::DropFailed`) and asks the last message again.
-- Tests (keep green): `php tests/run.php` and `node tests/js.test.mjs`. Browser: the README's php -S line + Playwright
+- Tests (keep green): `php tests/run.php` and `node tests/js.all.mjs` (js.test.mjs in four shards). Browser: the README's php -S line + Playwright
   with `--use-gl=swiftshader --enable-unsafe-swiftshader`.

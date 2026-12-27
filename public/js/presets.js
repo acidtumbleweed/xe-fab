@@ -5,13 +5,16 @@
 // offers), not the size, so a bigger or smaller figure still fits together; every body starts clear of the joint housing
 // above it. The values are the services' usual tolerances for separate parts that fit together, not tuned on a print.
 
+import { DOLL_HEIGHT, fashionDoll } from './fashion-doll.js';
+
 export const PRESETS = [
   { key: 'piece', name: 'Game piece', note: 'One piece on a round base: a pawn to reshape.', height: [20, 120, 30] },
   { key: 'kit', name: 'Model kit', note: 'An original robot in 13 parts on ball joints.', height: [80, 300, 120] },
   { key: 'doll', name: 'Posable doll', note: 'A doll in 13 parts on ball joints, like an artist\'s mannequin.', height: [90, 300, 140] },
+  { key: 'fashion', name: 'Fashion doll', note: 'A realistic woman in a moulded-on bodysuit, with a sculpted face and a bald head for a wig: 10 parts on ball joints.', height: [200, 400, DOLL_HEIGHT] },
   { key: 'joints', name: 'Joint test', note: 'Sockets at five gaps for the figure\'s small, middle and large joints, with a ball for each: order it with the figure, or first.', height: [80, 300, 140], figure: true },
 ];
-for (const p of PRESETS) if (p.key === 'kit' || p.key === 'doll') p.joints = true;
+for (const p of PRESETS) if (['kit', 'doll', 'fashion'].includes(p.key)) p.joints = true;
 
 // How a print service can make it: the order's material (order-form.js MATERIALS) and a line for the New sheet.
 export const PROCESSES = {
@@ -51,6 +54,7 @@ export function presetBuild(key, options = {}) {
   if (!set) return null;
   if (key === 'piece') return piece(set.h);
   if (key === 'joints') return jointTest(set.h, set.fit);
+  if (key === 'fashion') return fashionDoll(set.h, set.fit);
   return figure(key, set.h, set.fit);
 }
 
@@ -66,6 +70,12 @@ export function presetNotes(key, options = {}) {
       `The numbers in front are the gap round the ball in hundredths of a millimetre, the same in every row (${gaps}). ` +
       'Push each ball into every socket of its row and turn it: choose the socket it snaps into and that holds a pose without being hard to move. ' +
       'If one gap suits every row, make the figure with it (Joint gap in New…). If the small joints want a different gap from the big ones, ask the assistant to set the gaps joint by joint.';
+  }
+  if (key === 'fashion') {
+    const s = set.h / DOLL_HEIGHT;
+    return `Fashion doll for ${how}, ${set.h} mm tall, on ball joints with a gap of ${g.toFixed(2)} mm. In the model, knees and elbows bend about 70° before parts meet, the arms and legs turn on their slanted seams (she sits with her knees apart), and the head turns all the way and nods a little; not tried on a print. ` +
+      `The head is bald for a wig: about ${Math.round(80 * s)} mm round (${(80 * s / 25.4).toFixed(1)} in), above the ears. Eyes are smooth for painting irises; brows and lips are for paint too. ` +
+      'Small parts and paint: not for children under 3, and a toy to sell needs its own safety testing.';
   }
   return `Made for ${how}, ${set.h} mm tall. Ball joints with a gap of ${g.toFixed(2)} mm round each ball${g === FITS[set.process].gap ? ' (the usual for it)' : ''}. ` +
     'Order each part as it is; the balls snap into the sockets (warm nylon or tough resin first if one is tight).';

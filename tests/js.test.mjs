@@ -570,7 +570,7 @@ test('builds: ellipsoids and lofts have true distances, lofts go through their s
 });
 
 test('builds: the presets fit together at any height, for each process', () => {
-  assert.deepEqual(PRESETS.map((p) => p.key), ['piece', 'kit', 'doll', 'joints']);
+  assert.deepEqual(PRESETS.map((p) => p.key), ['piece', 'kit', 'doll', 'fashion', 'joints']);
   for (const [key, height, process] of [['piece', 30, 'nylon'], ['kit', 80, 'fdm'], ['kit', 120, 'nylon'], ['kit', 160, 'resin'], ['doll', 90, 'resin'], ['doll', 140, 'nylon'], ['doll', 220, 'fdm']]) {
     const { build, problems } = normalizeBuild(presetBuild(key, { height, process }));
     assert.deepEqual(problems, [], key);
@@ -594,6 +594,28 @@ test('builds: the presets fit together at any height, for each process', () => {
   const tuned = presetBuild('doll', { process: 'nylon', gap: 0.3 });
   const knee = (b, part, n) => b.parts.find((p) => p.name === part).shapes.find((s) => s.name === n).r;
   assert.ok(Math.abs(knee(tuned, 'Left thigh', 'Left knee socket') - knee(tuned, 'Left shin', 'Left knee ball') - 0.3) < 0.011);
+});
+
+for (const [height, process] of [[200, 'resin'], [290, 'nylon'], [400, 'fdm']]) test(`builds: the fashion doll fits together, ${height} mm in ${process}`, () => {
+  const { build, problems } = normalizeBuild(presetBuild('fashion', { height, process }));
+  assert.deepEqual(problems, []);
+  assert.deepEqual(build.parts.map((p) => p.name), ['Torso', 'Left thigh', 'Right thigh', 'Left shin', 'Right shin', 'Left upper arm', 'Right upper arm', 'Left forearm', 'Right forearm', 'Head']);
+  const made = makeBuild(build, 'draft');
+  assert.deepEqual(made.notes, []);
+  for (const p of made.parts) assert.equal(openEdgesIn(p.positions), 0, `${p.name} is closed`);
+  const all = meshBounds(concatAll(made.parts.map((p) => p.positions)));
+  assert.ok(Math.abs(all.max[2] - height) < height * 0.005 && Math.abs(all.min[2]) < 0.1, `from ${all.min[2]} to ${all.max[2]}`);
+  // Knees and elbows bend 60° without meeting: the outer part turned about its ball, against the inner part's shapes.
+  for (const [outer, joint, inner, way] of [['Left shin', 'Left knee', 'Left thigh', 1], ['Right forearm', 'Right elbow', 'Right upper arm', -1]]) {
+    const part = build.parts.find((p) => p.name === outer), f = distanceOf(build.parts.find((p) => p.name === inner));
+    const o = part.shapes.find((n) => n.name === `${joint} ball`).at, q = made.parts.find((p) => p.name === outer).positions;
+    for (const deg of [30, 60]) {
+      const c = Math.cos((deg * Math.PI) / 180), s = way * Math.sin((deg * Math.PI) / 180);
+      let least = Infinity;
+      for (let i = 0; i < q.length; i += 3) { const y = q[i + 1] - o[1], z = q[i + 2] - o[2]; least = Math.min(least, f(q[i], o[1] + y * c - z * s, o[2] + y * s + z * c)); }
+      assert.ok(least > -0.12, `${joint} at ${deg}°: ${least}`);
+    }
+  }
 });
 
 test('builds: the joint test has a row of five sockets for each joint size, a ball for each, and clean fits', () => {

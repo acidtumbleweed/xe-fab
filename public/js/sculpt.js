@@ -384,10 +384,17 @@ function primitive(n) {
     case 'stroke': {
       const P = n.points, r = n.r, box = [[Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]];
       for (const q of P) for (let a = 0; a < 3; a++) { box[0][a] = Math.min(box[0][a], q[a] - r); box[1][a] = Math.max(box[1][a], q[a] + r); }
-      return [(x, y, z) => {
-        let d = Infinity;
+      const runs = [];
+      for (let i = 0; i < P.length - 1; i += 4) {
+        const q = P.slice(i, i + 5);
+        runs.push([[0, 1, 2].map((a) => Math.min(...q.map((v) => v[a]))), [0, 1, 2].map((a) => Math.max(...q.map((v) => v[a])))]);
+      }
+      return [(x, y, z, need = Infinity) => {
+        let d = need + r;
         if (P.length === 1) return len3(x - P[0][0], y - P[0][1], z - P[0][2]) - r;
         for (let i = 1; i < P.length; i++) {
+          // (Four pieces at a time passed over when their box is further than what's found, or than matters.)
+          if (i % 4 === 1 && boxDist(runs[(i - 1) / 4], x, y, z) >= d) { i += 3; continue; }
           const a = P[i - 1], b = P[i], ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], px = x - a[0], py = y - a[1], pz = z - a[2];
           const t = Math.max(0, Math.min(1, (px * ux + py * uy + pz * uz) / (ux * ux + uy * uy + uz * uz || 1)));
           d = Math.min(d, len3(px - ux * t, py - uy * t, pz - uz * t));
@@ -455,13 +462,13 @@ function fold(list, x, y, z, far) {
       // far and far + k apart never comes under far). Never skip only because the box is far: a wide blend reaches in.
       if (lb >= d + n.k) continue;
       if (d >= far && lb >= far + n.k) { d = Math.max(far, Math.min(d, lb) - n.k / 4); continue; }
-      d = smin(d, nodeD(n, x, y, z, far), n.k);
+      d = smin(d, nodeD(n, x, y, z, far, d + n.k), n.k);
     } else if (n.op === 'cut') {
       if (d >= far) continue;
       // The box only bounds the cut from outside it (inside, the cut may be deep): skip only when outside and far.
       const lb = boxDist(n.box, x, y, z);
       if (lb > 0 && lb >= -d + n.k) continue;
-      d = -smin(-d, nodeD(n, x, y, z, far), n.k);
+      d = -smin(-d, nodeD(n, x, y, z, far, n.k - d), n.k);
     } else {
       if (d >= far) continue;
       d = -smin(-d, -nodeD(n, x, y, z, far), n.k);
@@ -469,10 +476,11 @@ function fold(list, x, y, z, far) {
   }
   return d;
 }
-function nodeD(n, x, y, z, far) {
+// (A distance of `need` or more changes nothing: a shape may then stop short and say `need`.)
+function nodeD(n, x, y, z, far, need = Infinity) {
   let d = Infinity;
   for (const c of n.copies) {
-    if (c.f) { const m = c.inv; d = Math.min(d, c.f(m[0] * x + m[1] * y + m[2] * z + m[3], m[4] * x + m[5] * y + m[6] * z + m[7], m[8] * x + m[9] * y + m[10] * z + m[11])); }
+    if (c.f) { const m = c.inv; d = Math.min(d, c.f(m[0] * x + m[1] * y + m[2] * z + m[3], m[4] * x + m[5] * y + m[6] * z + m[7], m[8] * x + m[9] * y + m[10] * z + m[11], need)); }
     else d = Math.min(d, fold(c.list, x, y, z, far));
   }
   return d;
@@ -495,7 +503,7 @@ export function cellFor(build, detail = build.detail) {
 }
 // A part's own cell: the build's, or finer when it asks (its longest side over its own detail's cells; coarser grids
 // than normal, the first look's, keep the same share).
-function cellOf(part, cell, detail) {
+export function cellOf(part, cell, detail) {
   if (!part.detail) return cell;
   const b = boxOf(part.shapes.map((n) => compile(n, I))), longest = Math.max(1, b[1][0] - b[0][0], b[1][1] - b[0][1], b[1][2] - b[0][2]);
   const own = longest / DETAIL[part.detail] * Math.max(1, DETAIL.normal / (DETAIL[detail] || DETAIL.normal));
@@ -507,12 +515,60 @@ function boxOf(list) {
   return b;
 }
 
+// The list's distance for meshing at a cell: (x, y, z, far) → fold's, with only the shapes that can matter there. Space
+// is taken in blocks of 6 cells; a shape further from a block's middle than its corners, the 4 cells the mesher asks
+// about and the blends reach can't change a value it will use, so each block keeps a short list.
+function nearby(list, cell) {
+  const K = widest(list), size = 6 * cell, reach = 4 * cell, corner = (size * Math.sqrt(3)) / 2, blocks = new Map();
+  let lastKey = NaN, last = list;
+  return (x, y, z, far) => {
+    if (!(far <= reach)) return fold(list, x, y, z, far + K);
+    const i = Math.floor(x / size), j = Math.floor(y / size), k = Math.floor(z / size), key = (i + 1e5) * 4e10 + (j + 1e5) * 2e5 + (k + 1e5);
+    if (key !== lastKey) {
+      last = blocks.get(key);
+      if (!last) {
+        const cx = (i + 0.5) * size, cy = (j + 0.5) * size, cz = (k + 0.5) * size, most = corner + reach + K;
+        last = list.filter((n) => n.op === 'intersect' || (boxDist(n.box, cx, cy, cz) < most + n.k && nodeD(n, cx, cy, cz, Infinity) < most + n.k));
+        blocks.set(key, last);
+      }
+      lastKey = key;
+    }
+    const d = fold(last, x, y, z, far + K);
+    return d === Infinity ? far + K : d;
+  };
+}
+
+// A mesh without its crumbs: loose bits under a millimetre (and 5 cells) left where two cuts nearly meet, which a print
+// service would refuse. A part that is itself that small is kept whole.
+function swept({ verts, tris }, cell) {
+  const up = new Int32Array(verts.length / 3).map((_, i) => i), find = (a) => { while (up[a] !== a) a = up[a] = up[up[a]]; return a; };
+  for (let t = 0; t < tris.length; t += 3) { up[find(tris[t])] = find(tris[t + 1]); up[find(tris[t + 1])] = find(tris[t + 2]); }
+  const boxes = new Map();
+  for (let v = 0; v < up.length; v++) {
+    const r = find(v);
+    let b = boxes.get(r);
+    if (!b) boxes.set(r, b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
+    for (let a = 0; a < 3; a++) { const q = verts[v * 3 + a]; if (q < b[a]) b[a] = q; if (q > b[a + 3]) b[a + 3] = q; }
+  }
+  if (boxes.size < 2) return { verts, tris };
+  const side = (b) => Math.max(b[3] - b[0], b[4] - b[1], b[5] - b[2]), most = Math.min(1, 5 * cell, 0.1 * Math.max(...[...boxes.values()].map(side)));
+  const crumb = new Set([...boxes].filter(([, b]) => side(b) < most).map(([r]) => r));
+  if (!crumb.size) return { verts, tris };
+  const at = new Int32Array(up.length).fill(-1), V = [], T = [];
+  for (const v of tris) {
+    if (crumb.has(find(v))) continue;
+    if (at[v] < 0) { at[v] = V.length / 3; V.push(verts[v * 3], verts[v * 3 + 1], verts[v * 3 + 2]); }
+    T.push(at[v]);
+  }
+  return { verts: Float64Array.from(V), tris: Int32Array.from(T) };
+}
+
 // One part's mesh in its own frame at a cell: {positions, normals (the shapes' own, for shading), notes}.
 export function makePart(part, cell) {
   const list = part.shapes.map((n) => compile(n, I));
   // Values past `far` are only bounds; a later blend wider than the gap would carry that to the surface.
-  const K = widest(list), f = (x, y, z, far) => fold(list, x, y, z, far + K), tol = Math.max(0.01, Math.min(0.03, cell * 0.15));
-  const positions = settle(simplify(sharpen(surface(f, boxOf(list), cell), f, cell), tol, f, 4 * cell), f, cell, tol);
+  const f = nearby(list, cell), tol = Math.max(0.006, Math.min(0.03, cell * (part.detail === 'fine' ? 0.05 : 0.12)));
+  const positions = settle(simplify(sharpen(swept(surface(f, boxOf(list), cell), cell), f, cell), tol, f, 4 * cell), f, cell, tol);
   const normals = shapeNormals(positions, f, cell);
   const notes = [];
   if (!positions.length) notes.push(`${part.name}: nothing is left of it (cut away, or its shapes don't overlap what they intersect).`);
@@ -733,12 +789,25 @@ export function sharpen({ verts, tris }, f, h) {
     const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
     return (x * M[i * 6 + 3] + y * M[i * 6 + 4] + z * M[i * 6 + 5]) / (Math.sqrt(x * x + y * y + z * z) || 1);
   };
+  // Measured again only where a point has moved since (most places settle after a pass or two).
+  const stale = new Uint8Array(near.length).fill(2), first3 = new Int32Array(points.length + 1), round = [];
+  for (const t of near) for (let k = 0; k < 3; k++) { const p = at[tris[t * 3 + k]]; if (p >= 0) first3[p + 1]++; }
+  for (let p = 0; p < points.length; p++) first3[p + 1] += first3[p];
+  const fill = first3.slice();
+  near.forEach((t, i) => { for (let k = 0; k < 3; k++) { const p = at[tris[t * 3 + k]]; if (p >= 0) round[fill[p]++] = i; } });
+  const put = (p, x, y, z) => {
+    const v = points[p] * 3, far2 = (V[v] - x) ** 2 + (V[v + 1] - y) ** 2 + (V[v + 2] - z) ** 2;
+    V[v] = x; V[v + 1] = y; V[v + 2] = z;
+    if (far2 > 4e-4 * h * h) for (let q = first3[p]; q < first3[p + 1]; q++) stale[round[q]] = Math.max(stale[round[q]], 1);
+  };
   const middles = () => {
     for (let i = 0; i < near.length; i++) {
+      if (!stale[i]) continue;
       const t = near[i] * 3, a = tris[t] * 3, b = tris[t + 1] * 3, c = tris[t + 2] * 3;
       let x = (V[a] + V[b] + V[c]) / 3, y = (V[a + 1] + V[b + 1] + V[c + 1]) / 3, z = (V[a + 2] + V[b + 2] + V[c + 2]) / 3;
-      for (let k = 0; k < 2; k++) { const d = Math.max(-h, Math.min(h, gradient(f, x, y, z, e, far))); x -= d * G[0]; y -= d * G[1]; z -= d * G[2]; }
+      for (let k = 0; k < stale[i]; k++) { const d = Math.max(-h, Math.min(h, gradient(f, x, y, z, e, far))); x -= d * G[0]; y -= d * G[1]; z -= d * G[2]; }
       M[i * 6] = x; M[i * 6 + 1] = y; M[i * 6 + 2] = z; M[i * 6 + 3] = G[0]; M[i * 6 + 4] = G[1]; M[i * 6 + 5] = G[2];
+      stale[i] = 0;
     }
   };
   // Triangles turned over: their points go part of the way back, then all of it, until none is. → the points put back.
@@ -749,7 +818,7 @@ export function sharpen({ verts, tris }, f, h) {
       let bad = 0;
       for (let i = 0; i < near.length; i++) if (facing(i) < 0.1) for (let k = 0; k < 3; k++) {
         const id = tris[near[i] * 3 + k], v = id * 3;
-        if (V[v] !== first[v] || V[v + 1] !== first[v + 1] || V[v + 2] !== first[v + 2]) { for (let c = v; c < v + 3; c++) V[c] = pass < 3 ? first[c] + 0.6 * (V[c] - first[c]) : first[c]; back.add(id); bad++; }
+        if (V[v] !== first[v] || V[v + 1] !== first[v + 1] || V[v + 2] !== first[v + 2]) { const w = pass < 3 ? 0.6 : 0; put(at[id], first[v] + w * (V[v] - first[v]), first[v + 1] + w * (V[v + 1] - first[v + 1]), first[v + 2] + w * (V[v + 2] - first[v + 2])); back.add(id); bad++; }
       }
       if (!bad) break;
     }
@@ -778,7 +847,7 @@ export function sharpen({ verts, tris }, f, h) {
       let dx = mx + x[0] - first[v], dy = my + x[1] - first[v + 1], dz = mz + x[2] - first[v + 2];
       const l = Math.sqrt(dx * dx + dy * dy + dz * dz), most = 1.2 * h;
       if (l > most) { dx *= most / l; dy *= most / l; dz *= most / l; }
-      V[v] = first[v] + dx; V[v + 1] = first[v + 1] + dy; V[v + 2] = first[v + 2] + dz;
+      put(p, first[v] + dx, first[v + 1] + dy, first[v + 2] + dz);
     }
   }
   undo();
@@ -882,7 +951,23 @@ function settle(p, f, h, tol) {
 // Each corner's normal from the shape itself, taken a little inside its triangle, so curves shade smooth however long
 // the triangles are and creases stay crisp.
 export function shapeNormals(p, f, h) {
-  const out = new Float32Array(p.length), e = h * 0.02, far = 2 * h;
+  const out = new Float32Array(p.length), e = h * 0.02, far = 2 * h, known = new Map();
+  // A point's own direction, shared by every triangle round it (so small round forms show no facets); null on a crease,
+  // where it changes a hair to either side.
+  const shared = (x, y, z) => {
+    const key = x + ',' + y + ',' + z;
+    let n = known.get(key);
+    if (n !== undefined) return n;
+    gradient(f, x, y, z, e, far);
+    n = [G[0], G[1], G[2]];
+    const [a, b, c] = n, flat = Math.abs(c) < 0.8 ? [b, -a, 0] : [0, c, -b], l = len3(...flat) || 1, u = flat.map((v) => v / l), w = [b * u[2] - c * u[1], c * u[0] - a * u[2], a * u[1] - b * u[0]], s = 0.12 * h;
+    for (const [i, j] of [[s, 0], [-s, 0], [0, s], [0, -s]]) {
+      gradient(f, x + i * u[0] + j * w[0], y + i * u[1] + j * w[1], z + i * u[2] + j * w[2], e, far);
+      if (!(G[0] * a + G[1] * b + G[2] * c > 0.985)) { n = null; break; }
+    }
+    known.set(key, n);
+    return n;
+  };
   for (let t = 0; t < p.length; t += 9) {
     const mx = (p[t] + p[t + 3] + p[t + 6]) / 3, my = (p[t + 1] + p[t + 4] + p[t + 7]) / 3, mz = (p[t + 2] + p[t + 5] + p[t + 8]) / 3;
     const ux = p[t + 3] - p[t], uy = p[t + 4] - p[t + 1], uz = p[t + 5] - p[t + 2], vx = p[t + 6] - p[t], vy = p[t + 7] - p[t + 1], vz = p[t + 8] - p[t + 2];
@@ -903,6 +988,8 @@ export function shapeNormals(p, f, h) {
       }
       const own = agree > 0.6; // (else it reached over a crease: the triangle's own)
       out[k] = own ? G[0] : nx; out[k + 1] = own ? G[1] : ny; out[k + 2] = own ? G[2] : nz;
+      const n = shared(p[k], p[k + 1], p[k + 2]);
+      if (n && n[0] * out[k] + n[1] * out[k + 1] + n[2] * out[k + 2] > 0.8 && n[0] * nx + n[1] * ny + n[2] * nz > 0.6) { out[k] = n[0]; out[k + 1] = n[1]; out[k + 2] = n[2]; }
     }
   }
   return out;
@@ -1121,7 +1208,7 @@ export async function makeBuildAsync(build, detail, prefer = null) {
   const best = fine ? build.parts.map((p) => keyOf(p, cellOf(p, fine, prefer))) : [];
   best.forEach((k, i) => { if (kept.has(k)) keys[i] = k; });
   const whole = Boolean(fine) && best.every((k, i) => k === keys[i]);
-  const missing = [...new Map(build.parts.map((p, i) => [keys[i], { name: p.name, shapes: p.shapes, cell: cells[i] }]).filter(([k]) => !kept.has(k))).entries()];
+  const missing = [...new Map(build.parts.map((p, i) => [keys[i], { name: p.name, detail: p.detail, shapes: p.shapes, cell: cells[i] }]).filter(([k]) => !kept.has(k))).entries()];
   if (missing.length) {
     const made = await partsElsewhere(missing.map(([, p]) => p));
     missing.forEach(([k], i) => kept.set(k, made[i]));
