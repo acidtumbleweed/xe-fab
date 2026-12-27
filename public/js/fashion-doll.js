@@ -85,14 +85,15 @@ export function fashionDoll(height, fit, colors = {}) {
   // ---- The body ---------------------------------------------------------------------------------------------------
   const pair = (list) => [...list, ...list.map(flip)];
   const seat = pair([egg('Left seat', [12, 10.6, 11.6], [10.8, 9.2, 150.5], bl(5))]);
+  // The upper chest slopes forward from the collarbone, all across, so the bust's top runs into it without an edge.
   const trunk = [
     body('Trunk', [
       [136, 10, 9, 12.4, 0, 0.8], [142, 20, 11.4, 15], [148, 26.6, 12.4, 16.8, 0, 0.5], [154, 28.6, 12.6, 17.2, 0, 0.6], [161, 27.4, 12.3, 16, 0, 0.1], [170, 22.6, 11.2, 13, 0, -0.8], [178, 19.2, 10.5, 11, 0, -1.4],
-      [185, 17.5, 10, 10.2, 0, -1.4], [193, 18.3, 10.3, 10.5, 0, -0.9], [203, 20.6, 11, 11.4, 0, 0], [213, 22.6, 11.4, 12.3, 0, 0.7], [222, 22.6, 10.4, 12.2, 0, 1], [230, 19.8, 8.6, 10.6, 0, 0.8], [236, 13.2, 7, 8.8], [240.5, 8.6, 6.9, 7.6, 0, 0.8], [243, 7.6, 6.9, 7.2, 0, 1],
+      [185, 17.5, 10, 10.2, 0, -1.4], [193, 18.3, 10.3, 10.5, 0, -0.9], [203, 20.6, 11.6, 11.4, 0, 0], [212, 22.6, 12.6, 12.3, 0, 0.7], [219, 22.8, 13.1, 12.3, 0, 1], [225, 21.8, 11.6, 11.8, 0, 0.9], [231, 19, 9.2, 10.4, 0, 0.8], [236, 13.2, 7, 8.8], [240.5, 8.6, 6.9, 7.6, 0, 0.8], [243, 7.6, 6.9, 7.2, 0, 1],
     ], { round: k(1.2) }),
-    egg('Bust bridge', [7.6, 5.8, 6.6], [0, -7.8, 209.8], bl(5)),
+    egg('Bust bridge', [6, 4.2, 7], [0, -7.4, 211], bl(6)),
     ...pair([
-      egg('Left bust', [9.4, 8.8, 8.9], [8.9, -7.4, 209.8], bl(5)),
+      egg('Left bust', [8.8, 8.6, 10], [9.4, -7.4, 210], { turn: [-14, 0, 0], ...bl(8) }),
       limb('Left shoulder line', [8, 1, 233.4], [23.6, 0.8, 228.8], 5.8, 6.6, bl(5)),
     ]),
     ...seat,
@@ -186,7 +187,7 @@ export function fashionDoll(height, fit, colors = {}) {
   const el = J.elbow;
   const arm = { name: 'Left upper arm', color: C.skin, shapes: [
     { ...upperArm, blend: 0 }, shoulderCap, trunk.find((n) => n.name === 'Left shoulder line'),
-    { ...trunk[0], name: 'Rib room', blend: 0, sections: trunk[0].sections.map((q) => ({ at: q.at, size: q.size.map((v) => r2(v + fit.clear + 1.6 * s)) })), op: 'cut' },
+    { ...trunk[0], name: 'Rib room', blend: 0, sections: trunk[0].sections.map((q) => ({ at: q.at, size: q.size.map((v) => r2(v + fit.clear + 2.4 * s)) })), op: 'cut' },
     ...skinEnd('Left elbow skin', el, -1),
     ...far('Left shoulder', J.shoulder, 40 * s, 40 * s),
     housing('Left elbow', el),

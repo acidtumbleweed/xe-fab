@@ -616,6 +616,18 @@ for (const [height, process] of [[200, 'resin'], [290, 'nylon'], [400, 'fdm']]) 
       assert.ok(least > -0.12, `${joint} at ${deg}°: ${least}`);
     }
   }
+  // An arm swings both ways about its slanted seam without catching the ribs.
+  const arm = build.parts.find((p) => p.name === 'Left upper arm'), ribs = distanceOf(build.parts[0]), q = made.parts.find((p) => p.name === arm.name).positions;
+  const o = arm.shapes.find((n) => n.name === 'Left shoulder ball').at, neck = arm.shapes.find((n) => n.name === 'Left shoulder neck'), long = Math.hypot(...neck.to.map((v, i) => v - neck.from[i])), u = neck.to.map((v, i) => (v - neck.from[i]) / long);
+  for (const deg of [-30, 30, 90]) {
+    const c = Math.cos((deg * Math.PI) / 180), s = Math.sin((deg * Math.PI) / 180);
+    let least = Infinity;
+    for (let i = 0; i < q.length; i += 3) {
+      const v = [q[i] - o[0], q[i + 1] - o[1], q[i + 2] - o[2]], d = v[0] * u[0] + v[1] * u[1] + v[2] * u[2], x = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+      least = Math.min(least, ribs(...o.map((w, k) => w + v[k] * c + x[k] * s + u[k] * d * (1 - c))));
+    }
+    assert.ok(least > -0.12, `the arm at ${deg}°: ${least}`);
+  }
 });
 
 test('builds: the joint test has a row of five sockets for each joint size, a ball for each, and clean fits', () => {
