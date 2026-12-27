@@ -24,7 +24,7 @@ import { PRESETS, PROCESSES, presetBuild, presetNotes, usualGap } from './preset
 import { makeBuildAsync, movedPart, normalizeBuild, strokeShape } from './sculpt.js';
 import { tools, typing } from './tools.js';
 import { navigator } from './navigator.js';
-import { Viewer, smoothNormals } from './viewer.js';
+import { Viewer } from './viewer.js';
 import { workspace } from './workspace.js';
 
 const DESKTOP = document.body.dataset.desktop === 'yes';
@@ -368,8 +368,8 @@ async function useBuild(raw, settings = null, changes = null, save = true) {
     const offset = same ? model.offset : all.min[0] === Infinity ? [0, 0, 0] : [-(all.min[0] + all.max[0]) / 2, -(all.min[1] + all.max[1]) / 2, -all.min[2]];
     const middle = same ? model.middle : [0, 0, all.min[2] === Infinity ? 0 : (all.max[2] - all.min[2]) / 2];
     model = { file: current.name, format: 'build', project: id, bytes: null, offset, parts: [], notes: [], middle, final };
-    model.parts = made.parts.map((p) => ({ name: p.name, color: p.color || null, orig: p.positions, raw: p.positions }));
-    model.parts.forEach((part) => { place(part); part.normals = smoothNormals(part.raw); });
+    model.parts = made.parts.map((p) => ({ name: p.name, color: p.color || null, orig: p.positions, raw: p.positions, normals: p.normals }));
+    model.parts.forEach((part) => place(part));
     buildNotes = [...problems, ...made.notes];
     let next = settings || current.parts || [];
     if (changes) {

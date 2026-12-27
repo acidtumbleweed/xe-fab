@@ -3,8 +3,9 @@
 // optional smooth blend, and the surface is taken from a grid (marching tetrahedra), which is closed by construction.
 // No BSP: nothing here leaves slivers.
 //
-// A recipe: {format: 1, detail?: "draft" | "normal" | "fine", parts: [{name, color?, at?, turn?, shapes: [node, ...]}]}
-//   (a part's at and turn place the whole part: it is made in its own frame, then moved, so moving it needs no remake)
+// A recipe: {format: 1, detail?: "draft" | "normal" | "fine", parts: [{name, color?, at?, turn?, detail?, shapes: [node, ...]}]}
+//   (a part's at and turn place the whole part: it is made in its own frame, then moved, so moving it needs no remake;
+//   its own detail is for a small part that needs a finer grid than the rest: a head, a hand)
 // A node:   {shape, ...its sizes, at?: [x, y, z], turn?: [rx, ry, rz] (degrees: about x, then y, then z),
 //            op?: "add" | "cut" | "intersect" (with what the nodes before it in the same list made), blend?: mm,
 //            mirror?: "x" | "y" | "z" (also a copy mirrored in the list's own frame), repeat?: {count, around?: "z",
@@ -13,12 +14,14 @@
 //   cylinder {r, h, round?} (along z); cone {r1 (bottom), r2 (top), h}; capsule {from: [x, y, z], to, r, r2?} (a
 //   tapered limb; from/to in the node's frame); torus {R, r} (around z); lathe {profile: [[r, z], ...]} (turned about
 //   z); extrude {outline: [[x, y], ...], h, round?} (along z); text {text, size (letter height), stroke?, depth};
-//   stroke {points: [[x, y, z], ...], r} (a brush stroke: a chain of balls of radius r along the points);
+//   loft {sections: [{at: [x, y, z], size: [rx, ry] or [rx, front, back]}, ...], round?} (a body through ovals stacked
+//   along z, smooth between them: rx half the width, front its depth toward -y and back toward +y; flat ends, round
+//   rounds their rims; torsos, calves, necks, bottles, fuselages); stroke {points: [[x, y, z], ...], r} (a brush stroke: a chain of balls of radius r along the points);
 //   group {shapes: [node, ...]} (its own list, moved, turned, mirrored or repeated as one).
 
 import { textSegments, TEXT_CHARS } from './marks.js';
 
-export const SHAPES = ['sphere', 'ellipsoid', 'box', 'cylinder', 'cone', 'capsule', 'torus', 'lathe', 'extrude', 'text', 'stroke', 'group'];
+export const SHAPES = ['sphere', 'ellipsoid', 'box', 'cylinder', 'cone', 'capsule', 'torus', 'lathe', 'loft', 'extrude', 'text', 'stroke', 'group'];
 const MAX_STROKE = 256; // points in one stroke
 export const DETAIL = { preview: 90, draft: 140, normal: 220, fine: 340 }; // grid cells across the biggest part's longest side (preview: the view's first look)
 const MAX_NODES = 400, MAX_COPIES = 2000, MAX_PARTS = 40, MAX_DEPTH = 6;
@@ -45,6 +48,7 @@ export function normalizeBuild(raw) {
     if (shapes[0].op && shapes[0].op !== 'add') problems.push(`${name}: its first shape ${shapes[0].op}s from nothing.`);
     const part = { name, color: /^#[0-9a-f]{6}$/i.test(p.color || '') ? p.color.toLowerCase() : null, shapes };
     const at = vec(p.at), turn = vec(p.turn).map((a) => num(a, -720, 720, 0));
+    if (['draft', 'normal', 'fine'].includes(p.detail)) part.detail = p.detail;
     if (at.some((v) => v)) part.at = at;
     if (turn.some((v) => v)) part.turn = turn;
     parts.push(part);
@@ -102,6 +106,13 @@ function nodes(raw, where, problems, count, depth) {
         const pts = (Array.isArray(n.profile) ? n.profile : []).filter((q) => Array.isArray(q) && q.length === 2 && q.every((v) => Number.isFinite(Number(v)))).slice(0, 200).map(([r, z]) => [r3(num(r, 0, 1000, 0)), r3(num(z, -2000, 2000, 0))]);
         if (pts.length < 2) { problems.push(`${name}: a lathe needs a profile of at least two [r, z] points: left out.`); count.nodes--; continue; }
         o.profile = pts; break;
+      }
+      case 'loft': {
+        const list = (Array.isArray(n.sections) ? n.sections : []).filter((q) => q && Array.isArray(q.at) && q.at.length === 3 && Array.isArray(q.size) && q.size.length >= 2 && [...q.at, ...q.size].every((v) => Number.isFinite(Number(v)))).slice(0, 60)
+          .map((q) => ({ at: vec(q.at), size: q.size.slice(0, 3).map((v) => r3(num(v, 0.05, 1000, 1))) })).sort((a, b) => a.at[2] - b.at[2]);
+        const kept = list.filter((q, k) => !k || q.at[2] - list[k - 1].at[2] >= 0.01);
+        if (kept.length < 2) { problems.push(`${name}: a loft needs at least two sections at different heights ({at: [x, y, z], size: [rx, ry]}): left out.`); count.nodes--; continue; }
+        o.sections = kept; o.round = r3(num(n.round, 0, Math.min((kept[kept.length - 1].at[2] - kept[0].at[2]) / 2, ...[kept[0], kept[kept.length - 1]].flatMap((q) => q.size)), 0)); break;
       }
       case 'extrude': {
         const pts = (Array.isArray(n.outline) ? n.outline : []).filter((q) => Array.isArray(q) && q.length === 2 && q.every((v) => Number.isFinite(Number(v)))).slice(0, 400).map(([x, y]) => [r3(num(x, -2000, 2000, 0)), r3(num(y, -2000, 2000, 0))]);
@@ -267,15 +278,94 @@ function polygon2(pts) {
 }
 const extrudeD = (d2, z, hh) => { const wx = d2, wy = Math.abs(z) - hh; return Math.min(Math.max(wx, wy), 0) + len2(Math.max(wx, 0), Math.max(wy, 0)); };
 
+// The true distance to an ellipsoid with half sides a, b, c (or an ellipse, with z = 0 and c = 0): the closest point is
+// (a²x / (t + a²), ...) for the root t of a falling, convex function, found by Newton from its low side, never past it.
+function oval(x, y, z, a, b, c) {
+  const a2 = a * a, b2 = b * b, c2 = c * c, flat = c === 0;
+  const X = Math.max(Math.abs(x), 1e-7) * a, Y = Math.max(Math.abs(y), 1e-7) * b, Z = flat ? 0 : Math.max(Math.abs(z), 1e-7) * c;
+  let t = Math.max(X - a2, Y - b2, flat ? -Infinity : Z - c2, Math.sqrt(X * X + Y * Y + Z * Z) - Math.max(a2, b2, c2));
+  for (let i = 0; i < 16; i++) {
+    const p = X / (t + a2), q = Y / (t + b2), r = flat ? 0 : Z / (t + c2), g = p * p + q * q + r * r - 1;
+    const step = g / (2 * (p * p / (t + a2) + q * q / (t + b2) + (flat ? 0 : r * r / (t + c2))));
+    t += step;
+    if (step <= 1e-7 * a) break;
+  }
+  const p = X / (a * (t + a2)), q = Y / (b * (t + b2)), r = flat ? 0 : Z / (c * (t + c2));
+  return t * Math.sqrt(p * p + q * q + r * r);
+}
+
+// Ovals stacked along z: rx, front, back and the middle by a smooth curve through the sections (no overshoot), the
+// distance taken in the point's own level and scaled by how fast the outline moves there, so it stays a bound.
+function loft(n) {
+  const S = n.sections.map((q) => [q.at[2], q.size[0], q.size[1], q.size[2] ?? q.size[1], q.at[0], q.at[1]]), m = S.length;
+  // Slopes at the sections, held back where the curve would swing past them (Fritsch and Carlson).
+  const D = S.map(() => new Float64Array(6));
+  for (let k = 1; k < 6; k++) {
+    const d = S.slice(1).map((q, i) => (q[k] - S[i][k]) / (q[0] - S[i][0]));
+    for (let i = 0; i < m; i++) {
+      if (i === 0) D[i][k] = d[0]; else if (i === m - 1) D[i][k] = d[m - 2];
+      else if (d[i - 1] * d[i] > 0) { const h0 = S[i][0] - S[i - 1][0], h1 = S[i + 1][0] - S[i][0], w1 = 2 * h1 + h0, w2 = h1 + 2 * h0; D[i][k] = (w1 + w2) / (w1 / d[i - 1] + w2 / d[i]); }
+    }
+  }
+  const z0 = S[0][0], z1 = S[m - 1][0], E = new Float64Array(6);
+  const level = (z) => {
+    let i = 0;
+    while (i < m - 2 && z > S[i + 1][0]) i++;
+    const A = S[i], B = S[i + 1], h = B[0] - A[0], u = Math.max(0, Math.min(1, (z - A[0]) / h)), u2 = u * u, u3 = u2 * u;
+    const a = 2 * u3 - 3 * u2 + 1, b = (u3 - 2 * u2 + u) * h, c = 3 * u2 - 2 * u3, d = (u3 - u2) * h;
+    for (let k = 1; k < 6; k++) E[k] = a * A[k] + b * D[i][k] + c * B[k] + d * D[i + 1][k];
+  };
+  const flat = (x, y, z) => {
+    level(z);
+    const px = x - E[4], py = y - E[5], a = E[1], b = py < 0 ? E[2] : E[3], o = py < 0 ? E[3] : E[2], d = oval(px, py, 0, a, b, 0);
+    return d < 0 && o < b ? Math.max(d, Math.min(0, oval(px, 0, 0, a, o, 0)) - Math.abs(py)) : d;
+  };
+  // How fast that changes with height: at each of 128 levels, the most round the outline.
+  const N = 128, hz = (z1 - z0) / N, slope = new Float64Array(N + 1);
+  for (let i = 0; i <= N; i++) {
+    const z = Math.min(z1 - hz / 4, Math.max(z0 + hz / 4, z0 + i * hz)), e = hz / 4;
+    level(z);
+    const [, a, f, b, cx, cy] = E;
+    for (let k = 0; k < 24; k++) {
+      const w = (k * Math.PI) / 12, x = cx + a * Math.cos(w), y = cy + Math.sin(w) * (Math.sin(w) < 0 ? f : b);
+      slope[i] = Math.max(slope[i], Math.abs(flat(x, y, z + e) - flat(x, y, z - e)) / (2 * e));
+    }
+  }
+  const all = Math.max(...slope), reach = Math.max(1, Math.round(N / 16)), scale = new Float64Array(N + 1), most = 1 / Math.sqrt(1 + all * all);
+  for (let i = 0; i <= N; i++) { // the steepest nearby counts, eased between levels
+    let v = 0, w = 0;
+    for (let k = -reach; k <= reach; k++) {
+      let top = 0;
+      for (let q = -reach; q <= reach; q++) top = Math.max(top, slope[Math.max(0, Math.min(N, i + k + q))]);
+      v += top; w++;
+    }
+    scale[i] = 1 / Math.sqrt(1 + (v / w) ** 2);
+  }
+  const r = n.round || 0, hh = (z1 - z0) / 2, mid = (z0 + z1) / 2, near = reach * hz;
+  const box = [[Infinity, Infinity, z0], [-Infinity, -Infinity, z1]];
+  for (let i = 0; i <= 256; i++) {
+    level(z0 + (i / 256) * (z1 - z0));
+    box[0][0] = Math.min(box[0][0], E[4] - E[1]); box[1][0] = Math.max(box[1][0], E[4] + E[1]);
+    box[0][1] = Math.min(box[0][1], E[5] - E[2]); box[1][1] = Math.max(box[1][1], E[5] + E[3]);
+  }
+  return [(x, y, z) => {
+    const zc = Math.max(z0, Math.min(z1, z)), u = (zc - z0) / hz, i = Math.min(N - 1, Math.floor(u)), s = scale[i] + (scale[i + 1] - scale[i]) * (u - i);
+    let d = flat(x, y, zc) * s;
+    if (Math.abs(d) > near) d = Math.sign(d) * (near + (Math.abs(d) - near) * (most / s));
+    return extrudeD(d + r, z - mid, hh - r) - r;
+  }, box];
+}
+
 // → [distance function of a local point, local bounding box].
 function primitive(n) {
   switch (n.shape) {
     case 'sphere': return [(x, y, z) => len3(x, y, z) - n.r, [[-n.r, -n.r, -n.r], [n.r, n.r, n.r]]];
     case 'ellipsoid': {
       const [a, b, c] = n.size;
-      // A bound (never more than the true distance), so the mesher can trust it to skip space.
-      return [(x, y, z) => { const k0 = len3(x / a, y / b, z / c); return (k0 - 1) * Math.min(a, b, c); }, [[-a, -b, -c], [a, b, c]]];
+      if (a === b && b === c) return [(x, y, z) => len3(x, y, z) - a, [[-a, -a, -a], [a, a, a]]];
+      return [(x, y, z) => oval(x, y, z, a, b, c), [[-a, -b, -c], [a, b, c]]];
     }
+    case 'loft': return loft(n);
     case 'box': {
       const [hx, hy, hz] = n.size.map((v) => v / 2), r = n.round;
       return [(x, y, z) => {
@@ -403,23 +493,32 @@ export function cellFor(build, detail = build.detail) {
   const longest = Math.max(1, ...boxes.map(side), boxes.length > 1 ? Math.cbrt(bulk) : 0);
   return Math.min(2, Math.max(0.05, longest / (DETAIL[detail] || DETAIL.normal)));
 }
+// A part's own cell: the build's, or finer when it asks (its longest side over its own detail's cells; coarser grids
+// than normal, the first look's, keep the same share).
+function cellOf(part, cell, detail) {
+  if (!part.detail) return cell;
+  const b = boxOf(part.shapes.map((n) => compile(n, I))), longest = Math.max(1, b[1][0] - b[0][0], b[1][1] - b[0][1], b[1][2] - b[0][2]);
+  const own = longest / DETAIL[part.detail] * Math.max(1, DETAIL.normal / (DETAIL[detail] || DETAIL.normal));
+  return Math.min(cell, Math.max(0.05, own));
+}
 function boxOf(list) {
   const b = [[Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]];
   for (const n of list) if (n.op === 'add') grow(b, n.box);
   return b;
 }
 
-// One part's mesh in its own frame at a cell: {positions, notes}.
+// One part's mesh in its own frame at a cell: {positions, normals (the shapes' own, for shading), notes}.
 export function makePart(part, cell) {
   const list = part.shapes.map((n) => compile(n, I));
   // Values past `far` are only bounds; a later blend wider than the gap would carry that to the surface.
-  const K = widest(list);
-  const positions = simplify(surface((x, y, z, far) => fold(list, x, y, z, far + K), boxOf(list), cell), Math.max(0.01, Math.min(0.03, cell * 0.15)));
+  const K = widest(list), f = (x, y, z, far) => fold(list, x, y, z, far + K), tol = Math.max(0.01, Math.min(0.03, cell * 0.15));
+  const positions = settle(simplify(sharpen(surface(f, boxOf(list), cell), f, cell), tol, f, 4 * cell), f, cell, tol);
+  const normals = shapeNormals(positions, f, cell);
   const notes = [];
   if (!positions.length) notes.push(`${part.name}: nothing is left of it (cut away, or its shapes don't overlap what they intersect).`);
   const pieces = piecesOf(positions);
   if (pieces > 1) notes.push(`${part.name} comes out as ${pieces} separate pieces: overlap its shapes to join them, or make each a part of its own.`);
-  return { positions, notes };
+  return { positions, normals, notes };
 }
 
 // A part's mesh moved from its own frame to where the recipe places it (the same array when it isn't moved).
@@ -433,6 +532,11 @@ export function placed(positions, part) {
   return out;
 }
 
+// Its normals, turned with it.
+export function turned(normals, part) {
+  return part.turn ? placed(normals, { turn: part.turn }) : normals;
+}
+
 // What the parts as placed do to each other: overlaps and touches (see fits).
 export function fitNotes(build, positions) {
   const compiled = build.parts.map((p) => ({ p, list: p.shapes.map((n) => compile(n, partFrame(p))) }));
@@ -444,9 +548,9 @@ export function fitNotes(build, positions) {
 export function makeBuild(build, detail = build.detail) {
   const cell = cellFor(build, detail), notes = [];
   const parts = build.parts.map((p) => {
-    const made = makePart(p, cell);
+    const made = makePart(p, cellOf(p, cell, detail));
     notes.push(...made.notes);
-    return { name: p.name, color: p.color, positions: placed(made.positions, p) };
+    return { name: p.name, color: p.color, positions: placed(made.positions, p), normals: turned(made.normals, p) };
   });
   notes.push(...fitNotes(build, parts.map((p) => p.positions)));
   return { parts, notes, cell };
@@ -593,14 +697,227 @@ export function unindex({ verts, tris }) {
 // Each cube's six tetrahedra (corners by bits: 1 = +x, 2 = +y, 4 = +z), along the paths from corner 0 to corner 7.
 const TETS = [[0, 1, 3, 7], [0, 1, 5, 7], [0, 2, 3, 7], [0, 2, 6, 7], [0, 4, 5, 7], [0, 4, 6, 7]];
 
+// ---- Creases, and the shapes' own normals --------------------------------------------------------------------------
+
+// The direction the surface faces at a point (the distance's gradient, four taps e apart), into G; → about the distance.
+const G = new Float64Array(3);
+function gradient(f, x, y, z, e, far) {
+  const a = f(x + e, y - e, z - e, far), b = f(x - e, y - e, z + e, far), c = f(x - e, y + e, z - e, far), d = f(x + e, y + e, z + e, far);
+  const gx = a - b - c + d, gy = -a - b + c + d, gz = -a + b - c + d, l = Math.sqrt(gx * gx + gy * gy + gz * gz) || 1;
+  G[0] = gx / l; G[1] = gy / l; G[2] = gz / l;
+  return ((a + b + c + d) / 4) / Math.max(0.25, l / (4 * e)); // (a field steeper or flatter than a distance, evened out)
+}
+
+// Marching only puts points on the grid's edges, so it cuts a crease (a rim, a box's edge) into teeth. Here the points
+// round every crease move to where the surfaces on its sides meet: the least-squares point of the planes the triangles
+// round it touch the shape in (their middles brought onto it). Smooth places are left as they are. The triangles stay
+// the same, only points move, so the mesh stays closed; a move that turns a triangle over is taken back.
+export function sharpen({ verts, tris }, f, h) {
+  const nv = verts.length / 3, nt = tris.length / 3, e = h * 0.02, far = 2 * h;
+  const N = new Float32Array(nv * 3);
+  for (let v = 0; v < nv * 3; v += 3) { gradient(f, verts[v], verts[v + 1], verts[v + 2], e, far); N[v] = G[0]; N[v + 1] = G[1]; N[v + 2] = G[2]; }
+  const at = new Int32Array(nv).fill(-1), points = [];
+  const dotN = (a, b) => N[a * 3] * N[b * 3] + N[a * 3 + 1] * N[b * 3 + 1] + N[a * 3 + 2] * N[b * 3 + 2];
+  for (let t = 0; t < tris.length; t += 3) {
+    const a = tris[t], b = tris[t + 1], c = tris[t + 2];
+    if (Math.min(dotN(a, b), dotN(b, c), dotN(c, a)) > 0.88) continue;
+    for (const v of [a, b, c]) if (at[v] < 0) { at[v] = points.length; points.push(v); }
+  }
+  if (!points.length) return { verts, tris };
+  const near = []; // the triangles round those points
+  for (let t = 0; t < nt; t++) if (at[tris[t * 3]] >= 0 || at[tris[t * 3 + 1]] >= 0 || at[tris[t * 3 + 2]] >= 0) near.push(t);
+  const V = Float64Array.from(verts), first = Float64Array.from(verts), M = new Float64Array(near.length * 6), S = new Float64Array(points.length * 13);
+  const facing = (i) => { // the triangle's own direction against the shape's there
+    const t = near[i] * 3, a = tris[t] * 3, b = tris[t + 1] * 3, c = tris[t + 2] * 3;
+    const ux = V[b] - V[a], uy = V[b + 1] - V[a + 1], uz = V[b + 2] - V[a + 2], vx = V[c] - V[a], vy = V[c + 1] - V[a + 1], vz = V[c + 2] - V[a + 2];
+    const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
+    return (x * M[i * 6 + 3] + y * M[i * 6 + 4] + z * M[i * 6 + 5]) / (Math.sqrt(x * x + y * y + z * z) || 1);
+  };
+  const middles = () => {
+    for (let i = 0; i < near.length; i++) {
+      const t = near[i] * 3, a = tris[t] * 3, b = tris[t + 1] * 3, c = tris[t + 2] * 3;
+      let x = (V[a] + V[b] + V[c]) / 3, y = (V[a + 1] + V[b + 1] + V[c + 1]) / 3, z = (V[a + 2] + V[b + 2] + V[c + 2]) / 3;
+      for (let k = 0; k < 2; k++) { const d = Math.max(-h, Math.min(h, gradient(f, x, y, z, e, far))); x -= d * G[0]; y -= d * G[1]; z -= d * G[2]; }
+      M[i * 6] = x; M[i * 6 + 1] = y; M[i * 6 + 2] = z; M[i * 6 + 3] = G[0]; M[i * 6 + 4] = G[1]; M[i * 6 + 5] = G[2];
+    }
+  };
+  // Triangles turned over: their points go part of the way back, then all of it, until none is. → the points put back.
+  const undo = () => {
+    const back = new Set();
+    middles();
+    for (let pass = 0; pass < 10; pass++) {
+      let bad = 0;
+      for (let i = 0; i < near.length; i++) if (facing(i) < 0.1) for (let k = 0; k < 3; k++) {
+        const id = tris[near[i] * 3 + k], v = id * 3;
+        if (V[v] !== first[v] || V[v + 1] !== first[v + 1] || V[v + 2] !== first[v + 2]) { for (let c = v; c < v + 3; c++) V[c] = pass < 3 ? first[c] + 0.6 * (V[c] - first[c]) : first[c]; back.add(id); bad++; }
+      }
+      if (!bad) break;
+    }
+    return back;
+  };
+  // (Points put back get another try once the ones round them are in place.)
+  let todo = null;
+  for (let pass = 0; pass < 6; pass++) {
+    if (pass > 2) { todo = undo(); if (!todo.size) break; }
+    middles();
+    S.fill(0);
+    for (let i = 0; i < near.length; i++) for (let k = 0; k < 3; k++) {
+      const p = at[tris[near[i] * 3 + k]];
+      if (p < 0) continue;
+      const o = p * 13, m = i * 6, nx = M[m + 3], ny = M[m + 4], nz = M[m + 5];
+      S[o] += nx * nx; S[o + 1] += nx * ny; S[o + 2] += nx * nz; S[o + 3] += ny * ny; S[o + 4] += ny * nz; S[o + 5] += nz * nz;
+      const d = nx * M[m] + ny * M[m + 1] + nz * M[m + 2];
+      S[o + 6] += nx * d; S[o + 7] += ny * d; S[o + 8] += nz * d;
+      S[o + 9] += M[m]; S[o + 10] += M[m + 1]; S[o + 11] += M[m + 2]; S[o + 12]++;
+    }
+    for (let p = 0; p < points.length; p++) {
+      if (todo && !todo.has(points[p])) continue;
+      const o = p * 13, v = points[p] * 3, n = S[o + 12], mx = S[o + 9] / n, my = S[o + 10] / n, mz = S[o + 11] / n;
+      const A = [S[o], S[o + 1], S[o + 2], S[o + 1], S[o + 3], S[o + 4], S[o + 2], S[o + 4], S[o + 5]];
+      const x = flattest(A, S[o + 6] - (A[0] * mx + A[1] * my + A[2] * mz), S[o + 7] - (A[3] * mx + A[4] * my + A[5] * mz), S[o + 8] - (A[6] * mx + A[7] * my + A[8] * mz), n);
+      let dx = mx + x[0] - first[v], dy = my + x[1] - first[v + 1], dz = mz + x[2] - first[v + 2];
+      const l = Math.sqrt(dx * dx + dy * dy + dz * dz), most = 1.2 * h;
+      if (l > most) { dx *= most / l; dy *= most / l; dz *= most / l; }
+      V[v] = first[v] + dx; V[v + 1] = first[v + 1] + dy; V[v + 2] = first[v + 2] + dz;
+    }
+  }
+  undo();
+  return { verts: V, tris: uncross(V, tris, near, f, h) };
+}
+
+// Edges that cut across a crease (their middle off the shape, both ends on it) turned to join the other two points of
+// their two triangles, where that lies closer to the shape and turns nothing over.
+function uncross(V, tris, near, f, h) {
+  const T = Int32Array.from(tris), nv = V.length / 3, edge = new Map(), far = 2 * h;
+  const off = (a, b) => Math.abs(f((V[a * 3] + V[b * 3]) / 2, (V[a * 3 + 1] + V[b * 3 + 1]) / 2, (V[a * 3 + 2] + V[b * 3 + 2]) / 2, far));
+  const cross = (a, b, c) => { const ux = V[b * 3] - V[a * 3], uy = V[b * 3 + 1] - V[a * 3 + 1], uz = V[b * 3 + 2] - V[a * 3 + 2], vx = V[c * 3] - V[a * 3], vy = V[c * 3 + 1] - V[a * 3 + 1], vz = V[c * 3 + 2] - V[a * 3 + 2]; return [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx]; };
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  for (const t of near) for (let k = 0; k < 3; k++) edge.set(T[t * 3 + k] * nv + T[t * 3 + (k + 1) % 3], t);
+  const touched = new Set();
+  for (const t of near) for (let k = 0; k < 3; k++) {
+    const a = T[t * 3 + k], b = T[t * 3 + (k + 1) % 3], c = T[t * 3 + (k + 2) % 3], u = edge.get(b * nv + a);
+    if (a > b || u === undefined || touched.has(t) || touched.has(u)) continue;
+    const e = off(a, b);
+    if (e < 0.05 * h) continue;
+    const d = T[u * 3] !== a && T[u * 3] !== b ? T[u * 3] : T[u * 3 + 1] !== a && T[u * 3 + 1] !== b ? T[u * 3 + 1] : T[u * 3 + 2];
+    if (c === d || edge.has(c * nv + d) || edge.has(d * nv + c) || off(c, d) > 0.5 * e) continue;
+    const n1 = cross(a, b, c), n2 = cross(b, a, d), m1 = cross(a, d, c), m2 = cross(d, b, c), sum = [0, 1, 2].map((i) => n1[i] + n2[i]);
+    if (dot(m1, sum) < 0 || dot(m2, sum) < 0) continue;
+    T.set([a, d, c], t * 3); T.set([d, b, c], u * 3);
+    edge.delete(a * nv + b); edge.delete(b * nv + a);
+    for (const w of [t, u]) for (let i = 0; i < 3; i++) edge.set(T[w * 3 + i] * nv + T[w * 3 + (i + 1) % 3], w);
+    touched.add(t); touched.add(u);
+  }
+  return T;
+}
+
+// Solves A x = b (A symmetric, of n unit normals) by its eigenvectors, leaving out the directions the planes say little
+// about (along a crease, or along a flat): there x stays 0, the middle of the points.
+function flattest(A, bx, by, bz, n) {
+  const a = A, U = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+  for (let sweep = 0; sweep < 8; sweep++) {
+    if (a[1] * a[1] + a[2] * a[2] + a[5] * a[5] < 1e-18) break;
+    for (const [p, q] of [[0, 1], [0, 2], [1, 2]]) {
+      const apq = a[p * 3 + q];
+      if (Math.abs(apq) < 1e-12) continue;
+      const th = (a[q * 4] - a[p * 4]) / (2 * apq), t = Math.sign(th || 1) / (Math.abs(th) + Math.sqrt(th * th + 1)), c = 1 / Math.sqrt(t * t + 1), s = t * c;
+      for (let k = 0; k < 3; k++) { const x = a[k * 3 + p], y = a[k * 3 + q]; a[k * 3 + p] = c * x - s * y; a[k * 3 + q] = s * x + c * y; }
+      for (let k = 0; k < 3; k++) { const x = a[p * 3 + k], y = a[q * 3 + k]; a[p * 3 + k] = c * x - s * y; a[q * 3 + k] = s * x + c * y; }
+      for (let k = 0; k < 3; k++) { const x = U[k * 3 + p], y = U[k * 3 + q]; U[k * 3 + p] = c * x - s * y; U[k * 3 + q] = s * x + c * y; }
+    }
+  }
+  const out = [0, 0, 0];
+  for (let k = 0; k < 3; k++) {
+    if (a[k * 4] < 0.06 * n) continue;
+    const w = (U[k] * bx + U[3 + k] * by + U[6 + k] * bz) / a[k * 4];
+    out[0] += U[k] * w; out[1] += U[3 + k] * w; out[2] += U[6 + k] * w;
+  }
+  return out;
+}
+
+// After simplifying, points that slid off a curved surface go back onto it (points on creases, where the surface turns
+// within a little, stay), unless that turns a triangle or brings two points together. positions → positions.
+function settle(p, f, h, tol) {
+  const e = h * 0.02, far = 2 * h, ids = new Map(), n = p.length / 3, at = new Int32Array(n), was = [], now = [];
+  for (let i = 0; i < n; i++) {
+    const x = p[i * 3], y = p[i * 3 + 1], z = p[i * 3 + 2], key = x + ',' + y + ',' + z;
+    let v = ids.get(key);
+    if (v === undefined) {
+      ids.set(key, v = was.length);
+      const q = [x, y, z], d = gradient(f, x, y, z, e, far), nx = G[0], ny = G[1], nz = G[2];
+      was.push(q);
+      let to = q;
+      if (Math.abs(d) > 1e-4 && Math.abs(d) < 3 * tol) {
+        // The same direction a little to each side: not on a crease.
+        const s = 0.3 * h, ux = ny + nz, uy = nz - nx, uz = -nx - ny;
+        gradient(f, x + s * ux, y + s * uy, z + s * uz, e, far);
+        let flat = G[0] * nx + G[1] * ny + G[2] * nz;
+        gradient(f, x - s * ux, y - s * uy, z - s * uz, e, far);
+        flat = Math.min(flat, G[0] * nx + G[1] * ny + G[2] * nz);
+        if (flat > 0.9) to = [Math.fround(x - d * nx), Math.fround(y - d * ny), Math.fround(z - d * nz)];
+      }
+      now.push(to);
+    }
+    at[i] = v;
+  }
+  const shape = (L, t) => { // a triangle's normal and shortest side
+    const a = L[at[t]], b = L[at[t + 1]], c = L[at[t + 2]], u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+    return [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0], Math.min(len3(...u), len3(...v), len3(c[0] - b[0], c[1] - b[1], c[2] - b[2]))];
+  };
+  for (let bad = 1; bad;) {
+    bad = 0;
+    for (let t = 0; t < n; t += 3) {
+      if (now[at[t]] === was[at[t]] && now[at[t + 1]] === was[at[t + 1]] && now[at[t + 2]] === was[at[t + 2]]) continue;
+      const a = shape(was, t), b = shape(now, t);
+      if (b[3] >= 0.5 * a[3] && a[0] * b[0] + a[1] * b[1] + a[2] * b[2] >= 0.5 * len3(a[0], a[1], a[2]) * len3(b[0], b[1], b[2])) continue;
+      for (let k = 0; k < 3; k++) now[at[t + k]] = was[at[t + k]];
+      bad++;
+    }
+  }
+  const out = new Float32Array(p.length);
+  for (let i = 0; i < n; i++) out.set(now[at[i]], i * 3);
+  return out;
+}
+
+// Each corner's normal from the shape itself, taken a little inside its triangle, so curves shade smooth however long
+// the triangles are and creases stay crisp.
+export function shapeNormals(p, f, h) {
+  const out = new Float32Array(p.length), e = h * 0.02, far = 2 * h;
+  for (let t = 0; t < p.length; t += 9) {
+    const mx = (p[t] + p[t + 3] + p[t + 6]) / 3, my = (p[t + 1] + p[t + 4] + p[t + 7]) / 3, mz = (p[t + 2] + p[t + 5] + p[t + 8]) / 3;
+    const ux = p[t + 3] - p[t], uy = p[t + 4] - p[t + 1], uz = p[t + 5] - p[t + 2], vx = p[t + 6] - p[t], vy = p[t + 7] - p[t + 1], vz = p[t + 8] - p[t + 2];
+    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const l = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
+    nx /= l; ny /= l; nz /= l;
+    // In a thin triangle, far enough in to be clear of its long sides (which may be creases).
+    const wx = vx - ux, wy = vy - uy, wz = vz - uz, low = l / Math.sqrt(Math.max(ux * ux + uy * uy + uz * uz, vx * vx + vy * vy + vz * vz, wx * wx + wy * wy + wz * wz, 1e-300));
+    const inside = Math.min(1, (0.4 * h) / (low || 1));
+    for (let k = t; k < t + 9; k += 3) {
+      const dx = mx - p[k], dy = my - p[k + 1], dz = mz - p[k + 2], s = Math.max(inside, Math.min(0.25, (0.25 * h) / (Math.sqrt(dx * dx + dy * dy + dz * dz) || 1)));
+      gradient(f, p[k] + dx * s, p[k + 1] + dy * s, p[k + 2] + dz * s, e, far);
+      let agree = G[0] * nx + G[1] * ny + G[2] * nz;
+      if (agree < 0.96) { // on a curve, or on a crease: deeper inside, a curve still says about the same
+        const gx = G[0], gy = G[1], gz = G[2], s2 = Math.min(1, s + 0.35);
+        gradient(f, p[k] + dx * s2, p[k + 1] + dy * s2, p[k + 2] + dz * s2, e, far);
+        if (agree > 0.7 && G[0] * gx + G[1] * gy + G[2] * gz > 0.96) { G[0] = gx; G[1] = gy; G[2] = gz; } else agree = G[0] * nx + G[1] * ny + G[2] * nz;
+      }
+      const own = agree > 0.6; // (else it reached over a crease: the triangle's own)
+      out[k] = own ? G[0] : nx; out[k + 1] = own ? G[1] : ny; out[k + 2] = own ? G[2] : nz;
+    }
+  }
+  return out;
+}
+
 // ---- Simplifying ---------------------------------------------------------------------------------------------------
 
 // Fewer triangles for the same shape: edges collapsed cheapest first (quadric error: how far the merged point is from
 // the planes of the triangles round it, per unit of their area), as long as the shape moves less than about `tol` mm,
 // no triangle turns over or gets needle-thin, and the mesh stays closed and manifold (the two ends share exactly the
 // two neighbours of the edge). Flat and gently curved areas lose most of their triangles; edges and detail keep theirs.
+// The planes' average hides a small corner beside big flats, so with the shape's distance f given, a merge must also keep
+// the point and the new triangles' middles within 1.5 tol of the shape itself.
 // {verts, tris} (indexed, closed) → positions.
-export function simplify({ verts, tris }, tol) {
+export function simplify({ verts, tris }, tol, f = null, far = 1) {
   const P = Float64Array.from(verts), T = Int32Array.from(tris);
   const nv = P.length / 3, nt = T.length / 3;
   const alive = new Uint8Array(nt).fill(1);
@@ -626,7 +943,7 @@ export function simplify({ verts, tris }, tol) {
       A[v] += w;
     }
   }
-  const tol2 = tol * tol, version = new Int32Array(nv);
+  const most = 1.5 * tol, tol2 = tol * tol, version = new Int32Array(nv);
   // Candidates in parallel arrays (cost, ends and their versions, the point), and a heap of their numbers.
   let cap = 1 << 16, used = 0, size = 0, bulk = false;
   let rc = new Float64Array(cap), re = new Int32Array(cap * 4), rp = new Float64Array(cap * 3), heap = new Int32Array(cap);
@@ -658,7 +975,9 @@ export function simplify({ verts, tris }, tol) {
     heap[i] = last;
     return top;
   }
-  function consider(a, b) {
+  // What merging a and b costs (squared mm), and where the point goes, into C.
+  const C = new Float64Array(3);
+  function cost(a, b) {
     const qa = a * 10, qb = b * 10;
     const q0 = Q[qa] + Q[qb], q1 = Q[qa + 1] + Q[qb + 1], q2 = Q[qa + 2] + Q[qb + 2], q3 = Q[qa + 3] + Q[qb + 3], q4 = Q[qa + 4] + Q[qb + 4];
     const q5 = Q[qa + 5] + Q[qb + 5], q6 = Q[qa + 6] + Q[qb + 6], q7 = Q[qa + 7] + Q[qb + 7], q8 = Q[qa + 8] + Q[qb + 8], q9 = Q[qa + 9] + Q[qb + 9];
@@ -668,16 +987,90 @@ export function simplify({ verts, tris }, tol) {
       const c = q0 * x * x + 2 * q1 * x * y + 2 * q2 * x * z + 2 * q3 * x + q4 * y * y + 2 * q5 * y * z + 2 * q6 * y + q7 * z * z + 2 * q8 * z + q9;
       if (c < best) { best = c; bx = x; by = y; bz = z; }
     }
-    best = Math.max(0, best) / Math.max(1e-12, 1.5 * (A[a] + A[b]));
-    if (best <= tol2) push(best, a, b, bx, by, bz);
+    C[0] = bx; C[1] = by; C[2] = bz;
+    return Math.max(0, best) / Math.max(1e-12, 1.5 * (A[a] + A[b]));
+  }
+  function consider(a, b) {
+    const c = cost(a, b);
+    if (c <= tol2) push(c, a, b, C[0], C[1], C[2]);
   }
   const prune = (v) => { const l = around[v]; let w = 0; for (let i = 0; i < l.length; i++) if (alive[l[i]]) l[w++] = l[i]; l.length = w; return w; };
   // Marks for the link check. (A point's list of triangles can still hold ones collapsed away: `alive` says.)
   const mark = new Int32Array(nv);
   let stamp = 0;
-  // Every edge once, then the heap made in one go (cheaper than pushing each).
+  // b into a, at x, y, z, unless that would spoil the mesh. → the triangles round it now, or null.
+  function collapse(a, b, x, y, z) {
+    // No point gathers a crowd of triangles (slow, and long thin fans). The lists lose their collapsed triangles here.
+    const la0 = prune(a), lb0 = prune(b);
+    if (la0 + lb0 > 26) return null;
+    // Manifold: the ends share exactly two neighbours, the third points of the edge's two triangles.
+    stamp++;
+    let joined = false;
+    for (const t of around[a]) for (let k = 0; k < 3; k++) { const v = T[t * 3 + k]; if (v !== a) mark[v] = stamp; if (v === b) joined = true; }
+    if (!joined) return null;
+    let shared = 0;
+    stamp++;
+    for (const t of around[b]) for (let k = 0; k < 3; k++) { const v = T[t * 3 + k]; if (v !== b && mark[v] === stamp - 1) { mark[v] = stamp; shared++; } }
+    if (shared !== 2) return null;
+    if (f && Math.abs(f(x, y, z, far)) > most) return null;
+    // Nothing turns over or gets thin round the merged point.
+    let ok = true;
+    for (let side = 0; side < 2 && ok; side++) {
+      const v = side ? b : a;
+      for (const t of around[v]) {
+        if (!alive[t]) continue;
+        const i0 = T[t * 3], i1 = T[t * 3 + 1], i2 = T[t * 3 + 2];
+        if ((i0 === a || i1 === a || i2 === a) && (i0 === b || i1 === b || i2 === b)) continue;
+        const [p, q, r] = i0 === v ? [i0, i1, i2] : i1 === v ? [i1, i2, i0] : [i2, i0, i1];
+        cross(p * 3, q * 3, r * 3, P[p * 3], P[p * 3 + 1], P[p * 3 + 2]);
+        const bx = N[0], by = N[1], bz = N[2], lb = Math.hypot(bx, by, bz);
+        const e3 = (P[r * 3] - P[q * 3]) ** 2 + (P[r * 3 + 1] - P[q * 3 + 1]) ** 2 + (P[r * 3 + 2] - P[q * 3 + 2]) ** 2;
+        const was = lb / Math.max(1e-300, e3, (P[q * 3] - P[p * 3]) ** 2 + (P[q * 3 + 1] - P[p * 3 + 1]) ** 2 + (P[q * 3 + 2] - P[p * 3 + 2]) ** 2, (P[r * 3] - P[p * 3]) ** 2 + (P[r * 3 + 1] - P[p * 3 + 1]) ** 2 + (P[r * 3 + 2] - P[p * 3 + 2]) ** 2);
+        cross(p * 3, q * 3, r * 3, x, y, z);
+        const la = Math.hypot(N[0], N[1], N[2]);
+        const e1 = (P[q * 3] - x) ** 2 + (P[q * 3 + 1] - y) ** 2 + (P[q * 3 + 2] - z) ** 2, e2 = (P[r * 3] - x) ** 2 + (P[r * 3 + 1] - y) ** 2 + (P[r * 3 + 2] - z) ** 2;
+        // Not thinner than a needle, unless it was one already (points brought together at a corner: they have to go).
+        const thin = la / Math.max(1e-300, e1, e2, e3);
+        if (was < 0.005) { if (thin < was * 0.5 && la > 1e-12) { ok = false; break; } if (la < 1e-9 || lb < 1e-9) continue; }
+        else if (la < 1e-12 || thin < 0.005) { ok = false; break; }
+        if (N[0] * bx + N[1] * by + N[2] * bz < 0.2 * la * lb) { ok = false; break; }
+        // Off the plane of a triangle it was a corner of.
+        if (Math.abs((x - P[p * 3]) * bx + (y - P[p * 3 + 1]) * by + (z - P[p * 3 + 2]) * bz) > most * lb) { ok = false; break; }
+        if (f && la > 0.02 * most && Math.abs(f((x + P[q * 3] + P[r * 3]) / 3, (y + P[q * 3 + 1] + P[r * 3 + 1]) / 3, (z + P[q * 3 + 2] + P[r * 3 + 2]) / 3, far)) > most) { ok = false; break; }
+      }
+    }
+    if (!ok) return null;
+    // b goes into a.
+    P[a * 3] = x; P[a * 3 + 1] = y; P[a * 3 + 2] = z;
+    const keep = [];
+    for (const t of around[a]) { if (!alive[t]) continue; const i0 = T[t * 3], i1 = T[t * 3 + 1], i2 = T[t * 3 + 2]; if (i0 === b || i1 === b || i2 === b) alive[t] = 0; else keep.push(t); }
+    for (const t of around[b]) {
+      if (!alive[t]) continue;
+      for (let k = 0; k < 3; k++) if (T[t * 3 + k] === b) T[t * 3 + k] = a;
+      keep.push(t);
+    }
+    around[a] = keep;
+    around[b] = [];
+    for (let e = 0; e < 10; e++) Q[a * 10 + e] += Q[b * 10 + e];
+    A[a] += A[b];
+    version[a]++; version[b]++;
+    return keep;
+  }
+  // First a sweep over the triangles as they lie, merging what costs next to nothing (flat and nearly flat areas: most
+  // of a fine grid's triangles), then a little more: far cheaper than putting a million edges in order.
+  let live = nt;
+  for (const share of [0.0004, 0.004, 0.02, 0.06]) for (let again = 0; again < 3; again++) {
+    let done = 0;
+    for (let t = 0; t < nt; t++) for (let k = 0; k < 3 && alive[t]; k++) {
+      const a = T[t * 3 + k], b = T[t * 3 + (k + 1) % 3];
+      if (cost(a, b) <= tol2 * share && collapse(a, b, C[0], C[1], C[2])) done++;
+    }
+    live -= 2 * done;
+    if (done < live * 0.05) break;
+  }
+  // Then every edge left once, and the heap made in one go (cheaper than pushing each).
   bulk = true;
-  for (let t = 0; t < nt; t++) for (let k = 0; k < 3; k++) { const a = T[t * 3 + k], b = T[t * 3 + (k + 1) % 3]; if (a < b) consider(a, b); }
+  for (let t = 0; t < nt; t++) if (alive[t]) for (let k = 0; k < 3; k++) { const a = T[t * 3 + k], b = T[t * 3 + (k + 1) % 3]; if (a < b) consider(a, b); }
   bulk = false;
   for (let i = (size >> 1) - 1; i >= 0; i--) {
     const r = heap[i], c = rc[r];
@@ -696,53 +1089,8 @@ export function simplify({ verts, tris }, tol) {
     const a = re[r * 4], b = re[r * 4 + 1];
     if (version[a] !== re[r * 4 + 2] || version[b] !== re[r * 4 + 3]) continue;
     const x = rp[r * 3], y = rp[r * 3 + 1], z = rp[r * 3 + 2];
-    // Manifold: the ends share exactly two neighbours.
-    // No point gathers a crowd of triangles (slow, and long thin fans). The lists lose their collapsed triangles here.
-    const la0 = prune(a), lb0 = prune(b);
-    if (la0 + lb0 > 26) continue;
-    // Manifold: the ends share exactly two neighbours, the third points of the edge's two triangles.
-    stamp++;
-    let joined = false;
-    for (const t of around[a]) for (let k = 0; k < 3; k++) { const v = T[t * 3 + k]; if (v !== a) mark[v] = stamp; if (v === b) joined = true; }
-    if (!joined) continue;
-    let shared = 0;
-    stamp++;
-    for (const t of around[b]) for (let k = 0; k < 3; k++) { const v = T[t * 3 + k]; if (v !== b && mark[v] === stamp - 1) { mark[v] = stamp; shared++; } }
-    if (shared !== 2) continue;
-    // Nothing turns over or gets thin round the merged point.
-    let ok = true;
-    for (let side = 0; side < 2 && ok; side++) {
-      const v = side ? b : a;
-      for (const t of around[v]) {
-        if (!alive[t]) continue;
-        const i0 = T[t * 3], i1 = T[t * 3 + 1], i2 = T[t * 3 + 2];
-        if ((i0 === a || i1 === a || i2 === a) && (i0 === b || i1 === b || i2 === b)) continue;
-        const [p, q, r] = i0 === v ? [i0, i1, i2] : i1 === v ? [i1, i2, i0] : [i2, i0, i1];
-        cross(p * 3, q * 3, r * 3, P[p * 3], P[p * 3 + 1], P[p * 3 + 2]);
-        const bx = N[0], by = N[1], bz = N[2], lb = Math.hypot(bx, by, bz);
-        cross(p * 3, q * 3, r * 3, x, y, z);
-        const la = Math.hypot(N[0], N[1], N[2]);
-        if (la < 1e-12 || N[0] * bx + N[1] * by + N[2] * bz < 0.2 * la * lb) { ok = false; break; }
-        const e1 = (P[q * 3] - x) ** 2 + (P[q * 3 + 1] - y) ** 2 + (P[q * 3 + 2] - z) ** 2, e2 = (P[r * 3] - x) ** 2 + (P[r * 3 + 1] - y) ** 2 + (P[r * 3 + 2] - z) ** 2;
-        const e3 = (P[r * 3] - P[q * 3]) ** 2 + (P[r * 3 + 1] - P[q * 3 + 1]) ** 2 + (P[r * 3 + 2] - P[q * 3 + 2]) ** 2;
-        if (la / Math.max(e1, e2, e3) < 0.005) { ok = false; break; }
-      }
-    }
-    if (!ok) continue;
-    // b goes into a.
-    P[a * 3] = x; P[a * 3 + 1] = y; P[a * 3 + 2] = z;
-    const keep = [];
-    for (const t of around[a]) { if (!alive[t]) continue; const i0 = T[t * 3], i1 = T[t * 3 + 1], i2 = T[t * 3 + 2]; if (i0 === b || i1 === b || i2 === b) alive[t] = 0; else keep.push(t); }
-    for (const t of around[b]) {
-      if (!alive[t]) continue;
-      for (let k = 0; k < 3; k++) if (T[t * 3 + k] === b) T[t * 3 + k] = a;
-      keep.push(t);
-    }
-    around[a] = keep;
-    around[b] = [];
-    for (let e = 0; e < 10; e++) Q[a * 10 + e] += Q[b * 10 + e];
-    A[a] += A[b];
-    version[a]++; version[b]++;
+    const keep = collapse(a, b, x, y, z);
+    if (!keep) continue;
     stamp++;
     for (const t of keep) for (let k = 0; k < 3; k++) { const v = T[t * 3 + k]; if (v !== a && mark[v] !== stamp) { mark[v] = stamp; consider(Math.min(a, v), Math.max(a, v)); } }
   }
@@ -760,7 +1108,7 @@ export function simplify({ verts, tris }, tol) {
 // shapes and the cell, so a run makes only the parts that changed (a brush stroke remakes one part; moving a part,
 // none). A new run stops the one before (its promise never settles), so only the latest recipe is made. Where module
 // workers can't load, parts are made on the page.
-let worker = null, workerBusy = false, workerFailed = false, jobs = 0;
+let workerBusy = false, workerFailed = false, jobs = 0;
 const kept = new Map(); // key → {positions, notes}, the latest used last
 const KEEP = 300;
 const keyOf = (p, cell) => cell.toFixed(5) + JSON.stringify(p.shapes);
@@ -769,11 +1117,13 @@ const keyOf = (p, cell) => cell.toFixed(5) + JSON.stringify(p.shapes);
 // back at once, at the detail they were). `whole`: every part came at `prefer`.
 export async function makeBuildAsync(build, detail, prefer = null) {
   const cell = cellFor(build, detail), fine = prefer ? cellFor(build, prefer) : 0;
-  const keys = build.parts.map((p) => (fine && kept.has(keyOf(p, fine)) ? keyOf(p, fine) : keyOf(p, cell)));
-  const whole = Boolean(fine) && build.parts.every((p, i) => keys[i] === keyOf(p, fine));
-  const missing = [...new Map(build.parts.map((p, i) => [keys[i], p]).filter(([k]) => !kept.has(k))).entries()];
+  const cells = build.parts.map((p) => cellOf(p, cell, detail)), keys = build.parts.map((p, i) => keyOf(p, cells[i]));
+  const best = fine ? build.parts.map((p) => keyOf(p, cellOf(p, fine, prefer))) : [];
+  best.forEach((k, i) => { if (kept.has(k)) keys[i] = k; });
+  const whole = Boolean(fine) && best.every((k, i) => k === keys[i]);
+  const missing = [...new Map(build.parts.map((p, i) => [keys[i], { name: p.name, shapes: p.shapes, cell: cells[i] }]).filter(([k]) => !kept.has(k))).entries()];
   if (missing.length) {
-    const made = await partsElsewhere(missing.map(([, p]) => ({ name: p.name, shapes: p.shapes })), cell);
+    const made = await partsElsewhere(missing.map(([, p]) => p));
     missing.forEach(([k], i) => kept.set(k, made[i]));
   }
   const notes = [];
@@ -781,39 +1131,43 @@ export async function makeBuildAsync(build, detail, prefer = null) {
     const m = kept.get(keys[i]);
     kept.delete(keys[i]); kept.set(keys[i], m);
     notes.push(...m.notes.map((n) => n.replace(/^[^:]*?(?=( comes out|: nothing))/, p.name)));
-    return { name: p.name, color: p.color, positions: placed(m.positions, p) };
+    return { name: p.name, color: p.color, positions: placed(m.positions, p), normals: turned(m.normals, p) };
   });
   while (kept.size > KEEP) kept.delete(kept.keys().next().value);
   notes.push(...fitNotes(build, parts.map((p) => p.positions)));
   return { parts, notes, cell, whole };
 }
 
-function partsElsewhere(parts, cell) {
-  const here = () => parts.map((p) => makePart(p, cell));
+// Parts ({name, shapes, cell}) made off the page's thread, several at once (one core left for the page), the biggest
+// grids first. A new job stops the one before.
+let team = [];
+function partsElsewhere(parts) {
+  const here = () => parts.map((p) => makePart(p, p.cell));
   if (typeof Worker === 'undefined' || workerFailed) return Promise.resolve(here());
-  if (worker && workerBusy) { worker.terminate(); worker = null; }
-  const id = ++jobs;
+  if (workerBusy) { team.forEach((w) => w.terminate()); team = []; }
+  const id = ++jobs, made = new Array(parts.length), size = Math.max(1, Math.min(4, parts.length, (globalThis.navigator?.hardwareConcurrency || 2) - 1));
+  const queue = parts.map((p, i) => [i, JSON.stringify(p.shapes).length / p.cell]).sort((a, b) => a[1] - b[1]).map(([i]) => i);
+  let left = parts.length;
   return new Promise((resolve, reject) => {
-    try {
-      worker = worker || new Worker(new URL('./sculpt-worker.js', import.meta.url), { type: 'module' });
-    } catch {
-      workerFailed = true;
-      resolve(here());
-      return;
-    }
-    workerBusy = true;
-    worker.onmessage = (e) => {
-      if (e.data.id !== id) return;
-      workerBusy = false;
-      if (e.data.error) reject(new Error(e.data.error)); else resolve(e.data.made);
-    };
-    worker.onerror = (e) => {
-      e.preventDefault?.();
-      workerFailed = true;
-      workerBusy = false;
-      worker = null;
+    const failed = () => {
+      workerFailed = true; workerBusy = false;
+      team.forEach((w) => w.terminate()); team = [];
       try { resolve(here()); } catch (err) { reject(err); }
     };
-    worker.postMessage({ id, parts, cell });
+    try {
+      while (team.length < size) team.push(new Worker(new URL('./sculpt-worker.js', import.meta.url), { type: 'module' }));
+    } catch { failed(); return; }
+    workerBusy = true;
+    for (const w of team) {
+      const next = () => { const i = queue.pop(); if (i !== undefined) w.postMessage({ id, i, part: parts[i], cell: parts[i].cell }); };
+      w.onmessage = (e) => {
+        if (e.data.id !== id) return;
+        if (e.data.error) { workerBusy = false; queue.length = 0; team.forEach((o) => o.terminate()); team = []; reject(new Error(e.data.error)); return; }
+        made[e.data.i] = e.data.made;
+        if (--left) next(); else { workerBusy = false; resolve(made); }
+      };
+      w.onerror = (e) => { e.preventDefault?.(); if (id === jobs) failed(); };
+      next();
+    }
   });
 }

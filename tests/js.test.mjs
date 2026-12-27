@@ -1,4 +1,5 @@
 // xe-fab's browser code, run in Node: node tests/js.test.mjs
+// (JS_SHARD=1/4 runs every fourth test from the first, so four runs side by side do them all; `node tests/js.all.mjs`.)
 import assert from 'node:assert/strict';
 import { BOARDS } from '../public/js/boards.js';
 import { readFileSync } from 'node:fs';
@@ -522,6 +523,52 @@ test('builds: the mesh lies on the shapes, wide blends included (skipped shapes 
   assert.ok(worst < 0.15, 'every point on the surface: ' + worst);
 });
 
+test('builds: creases land on the true edge, curves shade smooth, and the shading is the shape\'s own', () => {
+  const { build } = normalizeBuild({ parts: [{ name: 'Block', shapes: [
+    { shape: 'box', size: [20, 14, 9], turn: [20, 30, 10] }, { shape: 'cylinder', r: 3, h: 30, turn: [20, 30, 10], op: 'cut' },
+  ] }] });
+  const { parts: [{ positions: p, normals: n }] } = makeBuild(build, 'draft'), f = distanceOf(build.parts[0]);
+  assert.equal(openEdgesIn(p), 0);
+  assert.equal(n.length, p.length);
+  let off = 0, wrong = 0, area = 0;
+  for (let t = 0; t < p.length; t += 9) {
+    const at = (a, b, c, L) => [0, 1, 2].map((k) => L[t + k] * a + L[t + 3 + k] * b + L[t + 6 + k] * c);
+    const u = [0, 1, 2].map((k) => p[t + 3 + k] - p[t + k]), v = [0, 1, 2].map((k) => p[t + 6 + k] - p[t + k]);
+    const own = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], A = Math.hypot(...own);
+    for (const w of [[1 / 3, 1 / 3, 1 / 3], [0.5, 0.5, 0], [0, 0.5, 0.5], [0.5, 0, 0.5]]) off = Math.max(off, Math.abs(f(...at(...w, p))));
+    const s = at(1 / 3, 1 / 3, 1 / 3, n);
+    if ((s[0] * own[0] + s[1] * own[1] + s[2] * own[2]) / (A * Math.hypot(...s) || 1) < 0.94) wrong += A;
+    area += A;
+  }
+  assert.ok(off < 0.08, `edges are on the shape: ${off} mm off`); // (marching alone cuts them by about half a cell: 0.1)
+  assert.ok(wrong / area < 0.02, `${(100 * wrong) / area} % of it is shaded wrong`);
+});
+
+test('builds: ellipsoids and lofts have true distances, lofts go through their sections, a part can ask for more detail', () => {
+  const { build, problems } = normalizeBuild({ parts: [
+    { name: 'Egg', shapes: [{ shape: 'ellipsoid', size: [10, 4, 2] }] },
+    { name: 'Body', detail: 'fine', shapes: [{ shape: 'loft', round: 1, sections: [{ at: [0, 0, 30], size: [9, 6] }, { at: [0, 1, 0], size: [8, 5, 7] }, { at: [0, 0, 15], size: [5, 4] }] }] },
+  ] });
+  assert.deepEqual(problems, []);
+  const egg = distanceOf(build.parts[0]), body = distanceOf(build.parts[1]);
+  for (const [q, d] of [[[13, 0, 0], 3], [[0, 0, 7], 5], [[0, 0, 0], -2], [[0, 5, 0], 1]]) assert.ok(Math.abs(egg(...q) - d) < 1e-3, `${q}: ${egg(...q)}`);
+  assert.deepEqual(build.parts[1].shapes[0].sections.map((q) => q.at[2]), [0, 15, 30]);
+  for (const q of [[5, 0, 15], [0, -4, 15], [0, 4, 15]]) assert.ok(Math.abs(body(...q)) < 1e-3, `${q} is on the outline`);
+  // Never more than the true distance: from any point, nothing of the surface is nearer than it says.
+  const made = makeBuild(build, 'preview'), p = made.parts[1].positions;
+  for (const q of [[14, 0, 15], [12, 3, 5], [0, -12, 22], [2, 1, 12], [0, 0, 27], [9, 9, 33]]) {
+    let near = Infinity;
+    for (let i = 0; i < p.length; i += 3) near = Math.min(near, Math.hypot(p[i] - q[0], p[i + 1] - q[1], p[i + 2] - q[2]));
+    assert.ok(Math.abs(body(...q)) <= near + 0.08, `${q}: says ${body(...q)}, it's ${near}`);
+  }
+  assert.equal(openEdgesIn(p), 0);
+  const pair = (detail) => makeBuild(normalizeBuild({ parts: [{ name: 'Big', shapes: [{ shape: 'box', size: [150, 20, 20] }] }, { name: 'Hand', detail, shapes: [{ shape: 'sphere', r: 3, at: [0, 0, 20] }] }] }).build, 'preview').parts.map((q) => q.positions.length);
+  const plain = pair(undefined), finer = pair('fine');
+  assert.ok(finer[1] > plain[1] * 1.5, `a small part with its own detail is finer: ${finer[1]} against ${plain[1]}`);
+  assert.equal(finer[0], plain[0], 'the others stay as they are');
+  assert.match(normalizeBuild({ parts: [{ shapes: [{ shape: 'loft', sections: [{ at: [0, 0, 0], size: [1, 1] }] }] }] }).problems.join(), /two sections/);
+});
+
 test('builds: the presets fit together at any height, for each process', () => {
   assert.deepEqual(PRESETS.map((p) => p.key), ['piece', 'kit', 'doll', 'joints']);
   for (const [key, height, process] of [['piece', 30, 'nylon'], ['kit', 80, 'fdm'], ['kit', 120, 'nylon'], ['kit', 160, 'resin'], ['doll', 90, 'resin'], ['doll', 140, 'nylon'], ['doll', 220, 'fdm']]) {
@@ -632,6 +679,7 @@ function concatAll(list) {
   return out;
 }
 
-for (const run of pending) await run();
+const [shard, shards] = (process.env.JS_SHARD || '1/1').split('/').map(Number);
+for (const [i, run] of pending.entries()) if (i % shards === shard - 1) await run();
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
