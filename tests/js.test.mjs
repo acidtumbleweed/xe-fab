@@ -2,10 +2,10 @@
 import assert from 'node:assert/strict';
 import { BOARDS } from '../public/js/boards.js';
 import { readFileSync } from 'node:fs';
-import { box, cylinder, fromTriangles } from '../public/js/csg.js';
+import { box, cylinder, fromTriangles, openEdgesIn, roundedBox } from '../public/js/csg.js';
 import { FACES, newDesign, normalize, measure } from '../public/js/design.js';
 import { markSolids } from '../public/js/marks.js';
-import { FACINGS as FACINGS_ALL, applyEdits, editSolid, flats, normalizeEdits, section } from '../public/js/model-edits.js';
+import { FACINGS as FACINGS_ALL, applyEdits, edges, editSolid, flats, normalizeEdits, section } from '../public/js/model-edits.js';
 import { build, lidForPrinting } from '../public/js/enclosure.js';
 import { indexMesh, meshBounds, meshVolume, readStl, write3mf, writeStl, crc32, zip } from '../public/js/files.js';
 import { readModel, splitBodies } from '../public/js/import.js';
@@ -345,6 +345,60 @@ test('model edits: a move turns and shifts a whole part exactly, and later edits
   const cut = applyEdits(nut, normalizeEdits([{ op: 'move', part: 0, by: [0, 0, 10] }, { op: 'cut', shape: 'circle', at: [0, 0, 13], facing: '+z', width: 2, depth: 5 }]).edits);
   assert.ok(meshVolume(cut.positions) < meshVolume(nut) - 2 && cut.notes.length === 0);
   assert.equal(fromTriangles(cut.positions).openEdges(), 0);
+});
+
+test('model edits: straight edges are found, and rounded, bevelled or filled closed', () => {
+  const b = box(-16, -19.5, 0, 16, 19.5, 60).watertight();
+  const es = edges(b);
+  assert.equal(es.length, 12);
+  assert.ok(es.every((e) => e.corner === 'outside' && e.angle === 90));
+  assert.deepEqual(es.find((e) => e.axis === 'z' && e.at[0] === 16 && e.at[1] === 19.5), { axis: 'z', at: [16, 19.5], corner: 'outside', toward: '+x+y', angle: 90, from: 0, to: 60 });
+  const all = applyEdits(b, normalizeEdits(es.map((e) => ({ op: 'round', ...e, size: 4 }))).edits);
+  assert.equal(openEdgesIn(all.positions), 0);
+  const one = applyEdits(b, normalizeEdits([{ op: 'round', ...es[0], size: 4 }]).edits);
+  const lost = meshVolume(b) - meshVolume(one.positions), ideal = (1 - Math.PI / 4) * 16 * (es[0].to - es[0].from);
+  assert.ok(lost > ideal * 0.85 && lost < ideal * 1.02, `a round of 4 takes about (1 - π/4) r² per mm: ${lost} vs ${ideal}`);
+  const ch = applyEdits(b, normalizeEdits([{ op: 'chamfer', axis: 'y', at: [16, 60], toward: '+x+z', from: -19.5, to: 19.5, size: 3 }]).edits);
+  assert.ok(Math.abs(meshVolume(b) - meshVolume(ch.positions) - 4.5 * 39) < 6 && openEdgesIn(ch.positions) === 0);
+  // An inside edge (a wall on a floor) is filled.
+  const L = box(0, 0, 0, 20, 20, 5).union(box(0, 0, 5, 5, 20, 20)).watertight();
+  const inner = edges(L).filter((e) => e.corner === 'inside');
+  assert.deepEqual(inner.map((e) => [e.axis, e.at, e.toward]), [['y', [5, 5], '+x+z']]);
+  const f = applyEdits(L, normalizeEdits([{ op: 'round', ...inner[0], size: 3 }]).edits);
+  assert.ok(meshVolume(f.positions) > meshVolume(L) + 30 && openEdgesIn(f.positions) === 0);
+  // Along a case with rounded corners, the straight runs stop where the corners begin, and rounding them stays closed.
+  const c = roundedBox(0, 0, 32, 39, 3, 0, 60).watertight();
+  const runs = edges(c).filter((e) => e.axis === 'y');
+  assert.ok(runs.length === 4 && runs.every((e) => e.from === -16.5 && e.to === 16.5));
+  const rc = applyEdits(c, normalizeEdits(edges(c).map((e) => ({ op: 'round', ...e, size: 1.5 }))).edits);
+  assert.equal(openEdgesIn(rc.positions), 0);
+  assert.deepEqual(normalizeEdits([{ op: 'round', axis: 'z', at: [16, 19.5], from: 0, to: 60 }]).edits, []);
+});
+
+test('model edits: the rim of a flat face is rounded or bevelled all round, corners included, closed', () => {
+  const c = roundedBox(0, 0, 32, 39, 3, 0, 60).watertight();
+  const out = applyEdits(c, normalizeEdits([{ name: 'Top', op: 'round', face: '+z', at: 60, size: 2.5 }, { name: 'Bottom', op: 'chamfer', face: '-z', at: 0, size: 0.8 }]).edits);
+  assert.equal(openEdgesIn(out.positions), 0);
+  assert.deepEqual(out.notes, []);
+  // The corners are softened too: nothing of the part is left at the top's outer corner.
+  const at = (x, y, z) => { for (let i = 0; i < out.positions.length; i += 3) if (Math.hypot(out.positions[i] - x, out.positions[i + 1] - y, out.positions[i + 2] - z) < 0.3) return true; return false; };
+  const corner = [16 - 3 + 3 * Math.SQRT1_2, 19.5 - 3 + 3 * Math.SQRT1_2];
+  assert.ok(!at(corner[0], corner[1], 60), 'the rounded corner\'s top outer point is gone');
+  assert.ok(meshVolume(c) - meshVolume(out.positions) > 100);
+  // An open tray's top is a ring: its outer rim still counts; a face that isn't there, or a size the corners can't
+  // take, is said and left out.
+  const tray = roundedBox(0, 0, 60, 40, 5, 0, 25).subtract(roundedBox(0, 0, 56, 36, 3, 2, 30)).watertight();
+  assert.equal(openEdgesIn(applyEdits(tray, normalizeEdits([{ op: 'round', face: '+z', at: 25, size: 1.5 }]).edits).positions), 0);
+  assert.match(applyEdits(c, normalizeEdits([{ name: 'X', op: 'round', face: '+z', at: 50, size: 1 }]).edits).notes[0], /no flat face/);
+  assert.match(applyEdits(c, normalizeEdits([{ name: 'X', op: 'round', face: '+z', at: 60, size: 6 }]).edits).notes[0], /tighter/);
+});
+
+test('stitching: what comes out is welded in 32-bit floats, and a closed mesh is left as it was', () => {
+  const a = box(0, 0, 0, 10, 10, 10).subtract(cylinder(5, 5, 2, -1, 11)).watertight();
+  assert.equal(openEdgesIn(a), 0);
+  const again = fromTriangles(a).watertight();
+  assert.equal(openEdgesIn(again), 0);
+  assert.ok(Math.abs(meshVolume(again) - meshVolume(a)) < 1e-6);
 });
 
 test('model edits: flat surfaces and sections say where the part is', () => {

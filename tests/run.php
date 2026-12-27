@@ -204,6 +204,15 @@ test('the assistant: conversations keep their pictures, checked by content, and 
     same('', XeFab\Chats::ImagePath($p['id'], $name));
 });
 
+test('the assistant: a model\'s context lists its straight edges for rounding', function () {
+    $p = Projects::Create(['name' => 'Edges', 'kind' => 'model']);
+    $context = (new ReflectionMethod(XeFab\Assistant::class, 'Context'))->invoke(null, $p, ['parts' => [[
+        'name' => 'Case', 'min' => [-16, -19.5, 0], 'max' => [16, 19.5, 60], 'size' => [32, 39, 60], 'volume' => 19660,
+        'edges' => [['axis' => 'y', 'at' => [16, 60], 'from' => -16.5, 'to' => 16.5, 'corner' => 'outside', 'toward' => '+x+z', 'angle' => 90]],
+    ]]]);
+    same(true, str_contains($context, '- part 0: outside edge along y at x = 16, z = 60, from -16.5 to 16.5, toward +x+z, 90°'));
+});
+
 test('the assistant: asking again drops the failed answers, not the question', function () {
     $p = Projects::Create(['name' => 'Again', 'kind' => 'model']);
     XeFab\Chats::Add($p['id'], ['role' => 'user', 'text' => 'Make it face down']);

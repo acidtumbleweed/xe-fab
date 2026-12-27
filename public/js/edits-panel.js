@@ -16,6 +16,11 @@ export function editsPanel({ onChange }) {
       if (e.by.some((n) => n)) bits.push(`moved by (${e.by.map((n) => +n.toFixed(2)).join(', ')})`);
       return 'the whole part ' + bits.join(', then ');
     }
+    if (e.face) return `${e.op === 'round' ? `radius ${e.size}` : `${e.size} wide`}, all round the rim of the ${AXIS[e.face]} face at ${e.face[1]} = ${e.at}`;
+    if (e.op === 'round' || e.op === 'chamfer') {
+      const [a, b] = { x: ['y', 'z'], y: ['x', 'z'], z: ['x', 'y'] }[e.axis];
+      return `${e.op === 'round' ? `radius ${e.size}` : `${e.size} wide`}, the ${e.corner} edge along ${e.axis} at ${a} = ${e.at[0]}, ${b} = ${e.at[1]} (${e.from} to ${e.to}), open toward ${e.toward}`;
+    }
     const size = e.shape === 'text' ? `"${e.text}" ${e.height} mm` : e.shape === 'circle' ? `⌀${e.width}` : `${e.width} × ${e.height}`;
     const where = `(${e.at.map((n) => +n.toFixed(2)).join(', ')})`;
     const what = e.op === 'cut' ? `cut ${e.depth} deep into the ${AXIS[e.facing]} side` : e.go === 'in' ? `filled ${e.depth} in from the ${AXIS[e.facing]} side` : `added ${e.depth} out of the ${AXIS[e.facing]} side`;
@@ -38,7 +43,7 @@ export function editsPanel({ onChange }) {
     root.replaceChildren(
       el('h3', {}, 'Changes'),
       el('p', { class: 'muted small' }, edits.length
-        ? 'Shapes added to or cut from the parts and parts moved, in this order. The file stays as it came; exports carry the changes.'
+        ? 'Shapes added to or cut from the parts, edges rounded, and parts moved, in this order. The file stays as it came; exports carry the changes.'
         : 'None. Ask the assistant to change the model (move a mount, fill a hole, add a boss, move a part, engrave a name), or write edits as JSON.'),
       ...(busy ? [el('p', { class: 'muted small' }, el('span', { class: 'spinner', 'aria-hidden': 'true' }), ' Making the changes…')] : []),
       el('ul', { class: 'edit-list' }, ...edits.map((e, i) => el('li', { class: 'edit' + (e.off ? ' off' : '') },

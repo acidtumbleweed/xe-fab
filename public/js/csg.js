@@ -132,6 +132,112 @@ class Node {
   }
 }
 
+// Edges of a triangle list (as exported) not shared by exactly one other triangle the other way round: 0 = closed.
+// For triangles that are final: stitching them again (fromTriangles(...).openEdges()) can drop slivers and say less.
+export function openEdgesIn(p) {
+  const Q = 1e4;
+  const key = (i) => Math.round(p[i] * Q) + ',' + Math.round(p[i + 1] * Q) + ',' + Math.round(p[i + 2] * Q);
+  const edges = new Map();
+  for (let t = 0; t < p.length; t += 9) {
+    const v = [key(t), key(t + 3), key(t + 6)];
+    for (let e = 0; e < 3; e++) { const k = v[e] + '>' + v[(e + 1) % 3]; edges.set(k, (edges.get(k) || 0) + 1); }
+  }
+  let open = 0;
+  for (const [k, n] of edges) {
+    const [a, b] = k.split('>');
+    if (n !== 1 || edges.get(b + '>' + a) !== 1) open++;
+  }
+  return open;
+}
+
+// The stitched triangles as they're kept (32-bit floats): points within 0.1 µm made one (two can be apart in doubles
+// and together in floats), and triangles that fold to a line or a point dropped, so what's counted, shown and
+// exported is the same closed mesh.
+function weld(p) {
+  const Q = 1e4, first = new Map(), out = new Float32Array(p.length);
+  // The point kept for one within 0.2 µm, also across a key's rounding boundary (the neighbouring keys are looked at).
+  const find = (j) => {
+    const x = Math.round(p[j] * Q), y = Math.round(p[j + 1] * Q), z = Math.round(p[j + 2] * Q), k = x + ',' + y + ',' + z;
+    let i = first.get(k);
+    if (i !== undefined) return i;
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
+      if (!dx && !dy && !dz) continue;
+      const c = first.get((x + dx) + ',' + (y + dy) + ',' + (z + dz));
+      if (c !== undefined && Math.hypot(p[c] - p[j], p[c + 1] - p[j + 1], p[c + 2] - p[j + 2]) < 2e-4) { first.set(k, c); return c; }
+    }
+    first.set(k, j);
+    return j;
+  };
+  // Triangles kept, and pairs of the same triangle facing both ways (a flap of no volume) dropped together.
+  const tris = [], pairs = new Map();
+  for (let t = 0; t < p.length; t += 9) {
+    const a = find(t), b = find(t + 3), c = find(t + 6);
+    if (a === b || b === c || a === c) continue;
+    const m = Math.min(a, b, c), [x, y] = m === a ? [b, c] : m === b ? [c, a] : [a, b];
+    const k = m + ',' + Math.min(x, y) + ',' + Math.max(x, y), way = x < y ? 1 : -1;
+    const twin = pairs.get(k);
+    if (twin && twin.length && tris[twin.at(-1)][3] === -way) { tris[twin.pop()] = null; continue; }
+    (twin || pairs.set(k, []).get(k)).push(tris.length);
+    tris.push([a, b, c, way]);
+  }
+  let n = 0;
+  for (const tri of tris) {
+    if (!tri) continue;
+    for (let j = 0; j < 3; j++) { const i = tri[j]; out[n++] = p[i]; out[n++] = p[i + 1]; out[n++] = p[i + 2]; }
+  }
+  return n === p.length ? out : out.slice(0, n);
+}
+
+// Cracks left after stitching: two sides of a cut whose points came out a fraction of a micron apart (too far for the
+// stitcher's T-junctions). Only open edges are touched: a point of the open boundary within 1 µm of an open edge
+// splits the triangle on that edge there; then the points are welded again. A closed mesh comes back as it was.
+function closeCracks(p) {
+  for (let pass = 0; pass < 3; pass++) {
+    const Q = 1e4, key = (i) => Math.round(p[i] * Q) + ',' + Math.round(p[i + 1] * Q) + ',' + Math.round(p[i + 2] * Q);
+    const edges = new Map();
+    for (let t = 0; t < p.length; t += 9)
+      for (let e = 0; e < 3; e++) { const k = key(t + e * 3) + '>' + key(t + ((e + 1) % 3) * 3); (edges.get(k) || edges.set(k, []).get(k)).push(t); }
+    const open = [], ends = new Map();
+    for (const [k, ts] of edges) {
+      const [a, b] = k.split('>');
+      if (ts.length === 1 && !edges.has(b + '>' + a)) {
+        open.push([ts[0], a, b]);
+        const t = ts[0];
+        for (let e = 0; e < 3; e++) { const kk = key(t + e * 3); if (kk === a || kk === b) ends.set(kk, t + e * 3); }
+      }
+    }
+    if (!open.length) return p;
+    const split = new Map(); // triangle → [edge index, points along it]
+    for (const [t, ka, kb] of open) {
+      const e = [0, 1, 2].find((j) => key(t + j * 3) === ka);
+      const A = t + e * 3, B = t + ((e + 1) % 3) * 3;
+      const d = [p[B] - p[A], p[B + 1] - p[A + 1], p[B + 2] - p[A + 2]], len2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+      if (len2 < 1e-12) continue;
+      const on = [];
+      for (const [kv, v] of ends) {
+        if (kv === ka || kv === kb) continue;
+        const w = [p[v] - p[A], p[v + 1] - p[A + 1], p[v + 2] - p[A + 2]], s = (w[0] * d[0] + w[1] * d[1] + w[2] * d[2]) / len2;
+        if (s <= 1e-6 || s >= 1 - 1e-6) continue;
+        const off = [w[0] - s * d[0], w[1] - s * d[1], w[2] - s * d[2]];
+        if (off[0] * off[0] + off[1] * off[1] + off[2] * off[2] < 1e-6) on.push([s, v]);
+      }
+      if (on.length && !split.has(t)) split.set(t, [e, on.sort((x, y) => x[0] - y[0]).map((x) => x[1])]);
+    }
+    if (!split.size) return p;
+    const out = [];
+    for (let t = 0; t < p.length; t += 9) {
+      const s = split.get(t);
+      if (!s) { for (let j = 0; j < 9; j++) out.push(p[t + j]); continue; }
+      const [e, pts] = s, A = t + e * 3, B = t + ((e + 1) % 3) * 3, C = t + ((e + 2) % 3) * 3;
+      const chain = [A, ...pts, B];
+      for (let i = 0; i + 1 < chain.length; i++)
+        for (const v of [chain[i], chain[i + 1], C]) out.push(p[v], p[v + 1], p[v + 2]);
+    }
+    p = weld(new Float32Array(out));
+  }
+  return p;
+}
+
 export class Solid {
   constructor(polygons = []) { this.polygons = polygons; }
 
@@ -209,19 +315,7 @@ export class Solid {
 
   // How many edges of the stitched triangles aren't shared by exactly two triangles running opposite ways (0 = closed).
   openEdges() {
-    const p = this.watertight(), Q = 1e4;
-    const key = (i) => Math.round(p[i] * Q) + ',' + Math.round(p[i + 1] * Q) + ',' + Math.round(p[i + 2] * Q);
-    const edges = new Map();
-    for (let t = 0; t < p.length; t += 9) {
-      const v = [key(t), key(t + 3), key(t + 6)];
-      for (let e = 0; e < 3; e++) { const k = v[e] + '>' + v[(e + 1) % 3]; edges.set(k, (edges.get(k) || 0) + 1); }
-    }
-    let open = 0;
-    for (const [k, n] of edges) {
-      const [a, b] = k.split('>');
-      if (n !== 1 || edges.get(b + '>' + a) !== 1) open++;
-    }
-    return open;
+    return openEdgesIn(this.watertight());
   }
 
   stitch() {
@@ -282,7 +376,7 @@ export class Solid {
         out.push(c.x, c.y, c.z, a.x, a.y, a.z, b.x, b.y, b.z);
       }
     }
-    return new Float32Array(out);
+    return closeCracks(weld(new Float32Array(out)));
   }
 
   bounds() {

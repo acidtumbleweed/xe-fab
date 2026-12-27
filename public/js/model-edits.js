@@ -7,16 +7,21 @@
 //           go: "in" | "out", depth, width, height, angle, points?, text?, stroke?, repeat?}
 //      or:  {name, part, op: "move", by: [dx, dy, dz], turn?: {axis: "x" | "y" | "z", angle, about?: [x, y, z]}}
 //           (the whole part turned about a line through `about`, by default its middle, then shifted `by`)
+//      or:  {name, part, op: "round" | "chamfer", axis: "x" | "y" | "z", at: [a, b], toward: "+x+y", from, to, size,
+//           corner: "outside" | "inside"} (a straight edge along the axis, at the two other coordinates in xyz order,
+//           whose open side is `toward`: an outside edge cut round or bevelled, an inside one filled)
+//      or:  {name, part, op: "round" | "chamfer", face: "+z", at, size} (the whole outer rim of a flat face, corners
+//           included: the face facing that way at that coordinate, whose outline must be convex)
 // The shape (as for marks: rect, circle, slot, hex, ...) is drawn on a surface whose outward side is `facing`, centred
 // on `at`, seen from outside (u to the right, v up as you look at that side; for ±z, v = +y), and pushed `depth` mm
 // in (into the part) or out (away from it). A cut goes in (a hole, a pocket); an add goes out (a boss, a foot) or in
 // (filling a pocket or a hole up to the surface).
 
-import { Solid, Vec, fromTriangles, unionAll } from './csg.js';
+import { Polygon, Solid, Vec, fromTriangles, openEdgesIn, unionAll } from './csg.js';
 import { MARK_SHAPES, TEXT_CHARS, extrude, outline, textQuads } from './marks.js';
 import { meshBounds } from './files.js';
 
-export const EDIT_OPS = ['add', 'cut', 'move'];
+export const EDIT_OPS = ['add', 'cut', 'move', 'round', 'chamfer'];
 export const FACINGS = ['+x', '-x', '+y', '-y', '+z', '-z'];
 const MAX_EDITS = 60, MAX_SHAPES = 400, MAX_LETTERS = 120;
 const OVER = 0.3; // how far a cut starts outside its surface, and an add reaches into the part, so they meet cleanly
@@ -65,12 +70,37 @@ export function normalizeEdits(raw, parts = 1) {
       edits.push(out);
       continue;
     }
+    if (e.op === 'round' || e.op === 'chamfer') {
+      const part = Number.isInteger(Number(e.part)) && Number(e.part) >= 0 && Number(e.part) < parts ? Number(e.part) : 0;
+      if (e.part !== undefined && part !== Number(e.part)) problems.push(`${name}: there is no part ${e.part}; it goes on part 0.`);
+      if (e.face !== undefined) {
+        const at = Number(Array.isArray(e.at) ? e.at[0] : e.at);
+        if (!FACINGS.includes(e.face) || !Number.isFinite(at)) { problems.push(`${name}: a rim needs "face" (one of ${FACINGS.join(', ')}) and "at" (the face's coordinate): left out.`); continue; }
+        const out = { name, part, op: e.op, face: e.face, at: round(num(at, -5000, 5000, 0)), size: round(num(e.size ?? e.radius, 0.2, 100, 2)) };
+        if (e.off) out.off = true;
+        edits.push(out);
+        continue;
+      }
+      const axis = ['x', 'y', 'z'].includes(e.axis) ? e.axis : null;
+      const at = Array.isArray(e.at) && e.at.length === 2 && e.at.every((n) => Number.isFinite(Number(n))) ? e.at.map((n) => round(num(n, -5000, 5000, 0))) : null;
+      const toward = axis && towardOf(e.toward, axis);
+      if (!axis || !at || !toward) { problems.push(`${name}: an edge needs "axis" (x, y or z), "at" (its two other coordinates) and "toward" (its open side, such as "+x+y", along the two other axes): left out.`); continue; }
+      let from = num(e.from, -5000, 5000, NaN), to = num(e.to, -5000, 5000, NaN);
+      if (!Number.isFinite(from) || !Number.isFinite(to)) { problems.push(`${name}: an edge needs "from" and "to" along ${axis}: left out.`); continue; }
+      if (from > to) [from, to] = [to, from];
+      if (to - from < 0.5) { problems.push(`${name}: the edge is shorter than 0.5 mm: left out.`); continue; }
+      const corner = e.corner === 'inside' ? 'inside' : 'outside';
+      const out = { name, part, op: e.op, axis, at, toward, from: round(from), to: round(to), size: round(num(e.size ?? e.radius, 0.2, 100, 2)), corner };
+      if (e.off) out.off = true;
+      edits.push(out);
+      continue;
+    }
     const at = Array.isArray(e.at) && e.at.length === 3 && e.at.every((n) => Number.isFinite(Number(n))) ? e.at.map((n) => round(num(n, -5000, 5000, 0))) : null;
     if (!at) { problems.push(`${name}: "at" must be [x, y, z]: left out.`); continue; }
     const part = Number.isInteger(Number(e.part)) && Number(e.part) >= 0 && Number(e.part) < parts ? Number(e.part) : 0;
     if (e.part !== undefined && part !== Number(e.part)) problems.push(`${name}: there is no part ${e.part}; it goes on part 0.`);
     const op = EDIT_OPS.includes(e.op) ? e.op : 'cut';
-    if (e.op !== undefined && op !== e.op) problems.push(`${name}: op must be add, cut or move.`);
+    if (e.op !== undefined && op !== e.op) problems.push(`${name}: op must be add, cut, move, round or chamfer.`);
     const facing = FACINGS.includes(e.facing) ? e.facing : '+z';
     if (e.facing !== undefined && facing !== e.facing) problems.push(`${name}: facing must be one of ${FACINGS.join(', ')}.`);
     let shape = MARK_SHAPES.includes(e.shape) ? e.shape : 'rect';
@@ -139,7 +169,9 @@ function pieces(e) {
 }
 
 // One edit as a solid in model coordinates. nudge: a few microns along the surface, to step off coincident faces.
-export function editSolid(e, nudge = 0) {
+export function editSolid(e, nudge = 0, part = null) {
+  if (e.face) return rimSolid(e, part.watertight(), nudge);
+  if (e.op === 'round' || e.op === 'chamfer') return edgeSolid(e, nudge);
   // w ranges, outward positive: from the surface into the part is negative.
   const [w0, w1] = e.op === 'cut' ? [-e.depth, OVER] : e.go === 'in' ? [-e.depth, 0] : [-OVER, e.depth];
   const [U, V, W] = FRAMES[e.facing];
@@ -173,21 +205,188 @@ export function applyEdits(positions, edits) {
       }
       if (!solid) { solid = fromTriangles(pos); volume = solid.volume(); }
       const nudge = attempt ? 0.0031 * (((k + 3 * attempt) % 7) + 1) : 0;
-      const tool = editSolid(e, nudge);
-      const next = e.op === 'cut' ? solid.subtractLocal(tool) : solid.unionLocal(tool);
+      let tool;
+      try { tool = editSolid(e, nudge, solid); } catch (err) {
+        if (!(err instanceof EditProblem)) throw err;
+        found.push(`${e.name}: ${err.message}`);
+        continue;
+      }
+      const cuts = e.op === 'cut' || ((e.op === 'round' || e.op === 'chamfer') && (e.face || e.corner === 'outside'));
+      const next = cuts ? solid.subtractLocal(tool) : solid.unionLocal(tool);
       const v = next.volume();
-      if (Math.abs(v - volume) < 1e-3) found.push(`${e.name}: it doesn't ${e.op === 'cut' ? 'cut into' : 'add to'} the part (it misses it, or the space is already ${e.op === 'cut' ? 'empty' : 'solid'}).`);
+      if (e.op === 'round' || e.op === 'chamfer') {
+        if (Math.abs(v - volume) < 1e-3) found.push(e.face ? `${e.name}: it doesn't touch the part.` : `${e.name}: it doesn't touch the part: there's no ${e.corner} edge there (check "at" and "toward" against the edges list).`);
+      } else if (Math.abs(v - volume) < 1e-3) found.push(`${e.name}: it doesn't ${cuts ? 'cut into' : 'add to'} the part (it misses it, or the space is already ${cuts ? 'empty' : 'solid'}).`);
       solid = next;
       volume = v;
     }
     if (!solid) return { positions: pos, notes: found, changed: true };
-    if (solid.openEdges() === 0 || attempt === 3) {
-      if (solid.openEdges() !== 0) found.push('The edited part has a few tiny gaps in its mesh: move edits off the part\'s edges and faces a little, or check it in the slicer before ordering.');
+    // Checked as it's kept and exported (32-bit floats, as STL and the slicer have it), not in doubles.
+    const out = solid.watertight(), open = openEdgesIn(out);
+    if (open === 0 || attempt === 3) {
+      if (open !== 0) found.push('The edited part has a few tiny gaps in its mesh: move edits off the part\'s edges and faces a little, or check it in the slicer before ordering.');
       notes.push(...found);
-      return { positions: solid.watertight(), notes, changed: true };
+      return { positions: out, notes, changed: true };
     }
   }
   return { positions, notes, changed: false };
+}
+
+// The two axes across an edge along `axis`, in xyz order.
+const ACROSS = { x: [1, 2], y: [0, 2], z: [0, 1] };
+
+// "+x+y" (or [sx, sy, sz]) → the signs along the edge's two other axes, [sa, sb]; null when it doesn't name both.
+function towardOf(t, axis) {
+  const [a, b] = ACROSS[axis], signs = [0, 0, 0];
+  if (Array.isArray(t) && t.length === 3) t.forEach((n, k) => { signs[k] = Math.sign(Number(n) || 0); });
+  else if (typeof t === 'string') for (const m of t.matchAll(/([+-])\s*([xyz])/g)) signs['xyz'.indexOf(m[2])] = m[1] === '+' ? 1 : -1;
+  if (!signs[a] || !signs[b]) return null;
+  return (signs[a] > 0 ? '+' : '-') + 'xyz'[a] + (signs[b] > 0 ? '+' : '-') + 'xyz'[b];
+}
+
+// The tool for rounding or bevelling an edge: a prism along it of what goes (outside: the corner past the curve) or
+// what's added (inside: the corner's fill), in (p, q) across the edge with the open side toward +p, +q.
+function edgeSolid(e, nudge) {
+  const r = e.size, o = OVER, inside = e.corner === 'inside', h = 0.01;
+  // A curve tangent to the faces leaves hair-thin slivers the stitcher drops (gaps): the arc's radius is a little
+  // bigger (same centre), so it crosses each face at about 10° a few hundredths of a millimetre from the tangent line.
+  const R = r + Math.max(0.02, 0.015 * r);
+  const n = Math.min(32, Math.max(8, Math.ceil(r * 4)));
+  const arc = (cx, cy, t0, t1) => [...Array(n + 1)].map((_, i) => { const t = t0 + ((t1 - t0) * i) / n; return [cx + R * Math.cos(t), cy + R * Math.sin(t)]; });
+  const s = (r + h) / R, c = Math.sqrt(1 - s * s);
+  let pq;
+  if (!inside && e.op === 'round') // from just above the face q = 0 round to just past the face p = 0
+    pq = [[o, o], [-r + R * c, o], ...arc(-r, -r, Math.atan2(s, c), Math.atan2(c, s)), [o, -r + R * c]];
+  else if (!inside) pq = [[o, o], [-r - h, o], [-r - h, h], [h, -r - h], [o, -r - h]];
+  else if (e.op === 'round') // the fill: outside the circle, its ends just inside the material
+    pq = [[-o, r - R * c], [-o, -o], [r - R * c, -o], ...arc(r, r, Math.atan2(-s, -c), Math.atan2(-c, -s))];
+  else pq = [[-o, r + h], [-o, -o], [r + h, -o], [r + h, -h], [-h, r + h]];
+  const [ka, kb] = ACROSS[e.axis], kw = 'xyz'.indexOf(e.axis);
+  const sa = e.toward[0] === '+' ? 1 : -1, sb = e.toward[2] === '+' ? 1 : -1;
+  // It stops just short of the edge's ends: its end faces then cross only the flat faces beside the edge. Run on
+  // into a curved corner, they cross its facets at an angle the stitcher can't always close.
+  const end = 0.05 + nudge * 3;
+  const [w0, w1] = [e.from + end, e.to - end];
+  const { solid } = extrude(pq.map(([p, q]) => [e.at[0] + sa * (p + nudge), e.at[1] + sb * (q + nudge * 0.7)]), w0, w1);
+  // (a, b, w) → (x, y, z); along y that's a mirror (a = x, b = z), so the faces are turned back the right way round.
+  const to = (v) => { const c = [0, 0, 0]; c[ka] = v.x; c[kb] = v.y; c[kw] = v.z; return new Vec(c[0], c[1], c[2]); };
+  const flip = e.axis === 'y';
+  return new Solid(solid.polygons.map((poly) => { const vs = poly.vertices.map(to); return new poly.constructor(flip ? vs.reverse() : vs); }));
+}
+
+// Why an edit can't be made on this part (said in the notes; the other edits go on).
+export class EditProblem extends Error {}
+
+// The tool for rounding or bevelling the whole outer rim of a flat face: a ring lofted through copies of the face's
+// outline set in along the curve (convex outlines only: their insets stay simple), crossing the walls and the face
+// at a slight angle as the edge tool does.
+function rimSolid(e, positions, nudge) {
+  const [U, V, W] = FRAMES[e.face], k = W.findIndex((c) => c !== 0), wTop = e.at * W[k];
+  const dot = (A, i) => A[0] * positions[i] + A[1] * positions[i + 1] + A[2] * positions[i + 2];
+  const pts = [], directed = new Map();
+  const key = (q) => `${Math.round(q[0] * 1e4)},${Math.round(q[1] * 1e4)}`;
+  let area = 0;
+  for (let i = 0; i + 8 < positions.length; i += 9) {
+    const ux = positions[i + 3] - positions[i], uy = positions[i + 4] - positions[i + 1], uz = positions[i + 5] - positions[i + 2];
+    const vx = positions[i + 6] - positions[i], vy = positions[i + 7] - positions[i + 1], vz = positions[i + 8] - positions[i + 2];
+    const n = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx], l = Math.hypot(...n);
+    if (l < 1e-12 || (n[0] * W[0] + n[1] * W[1] + n[2] * W[2]) / l < 0.9999) continue;
+    if ([0, 3, 6].some((j) => Math.abs(dot(W, i + j) - wTop) > 0.01)) continue;
+    area += l / 2;
+    const t = [0, 3, 6].map((j) => [dot(U, i + j), dot(V, i + j)]);
+    pts.push(...t);
+    for (let j = 0; j < 3; j++) directed.set(key(t[j]) + '>' + key(t[(j + 1) % 3]), [t[j], t[(j + 1) % 3]]);
+  }
+  if (area < 1) throw new EditProblem(`there's no flat face facing ${e.face} at ${'xyz'[k]} = ${e.at} (take it from the flat surfaces).`);
+  // The face's outer rim: its boundary edges chained into loops, the biggest; it must be (about) its own hull.
+  const next = new Map();
+  for (const [k, [a, b]] of directed) {
+    const [ka, kb] = k.split('>');
+    if (!directed.has(kb + '>' + ka)) (next.get(ka) || next.set(ka, []).get(ka)).push([kb, a]);
+  }
+  let outerArea = 0, outerPts = [];
+  for (const start of [...next.keys()]) {
+    const loop = [];
+    let at = start;
+    while (next.get(at)?.length && loop.length < 100000) {
+      const [to, q] = next.get(at).pop();
+      loop.push(q);
+      at = to;
+      if (at === start) break;
+    }
+    const a = Math.abs(polyArea(loop));
+    if (loop.length >= 3 && a > outerArea) { outerArea = a; outerPts = loop; }
+  }
+  const hull = convexHull(outerPts.length ? outerPts : pts);
+  const hullArea = Math.abs(polyArea(hull));
+  if (outerArea < hullArea * 0.98) throw new EditProblem('the face\'s outline isn\'t convex enough to follow (its rim goes in and out): round its straight edges instead.');
+  const r = e.size, o = OVER, h = 0.01, R = r + Math.max(0.02, 0.015 * r);
+  // Layers: [inset, height below the face], from just outside the wall to just above the face.
+  let layers;
+  if (e.op === 'chamfer') layers = [[-h, r + h], [r + h, -h]];
+  else {
+    const s = (r + h) / R, f0 = Math.acos(s), f1 = Math.asin(s), n = Math.min(24, Math.max(8, Math.ceil(r * 4)));
+    layers = [...Array(n + 1)].map((_, i) => { const f = f0 + ((f1 - f0) * i) / n; return [r - R * Math.cos(f), r - R * Math.sin(f)]; });
+  }
+  const rings = layers.map(([d, t]) => ({ ring: inset(hull, d - nudge), w: wTop - t }));
+  if (rings.some((x) => !x.ring)) throw new EditProblem(`its corners are tighter than ${r} mm: use a smaller size.`);
+  const outer = inset(hull, -o), w0 = rings[0].w, w1 = rings[rings.length - 1].w, m = hull.length;
+  // Built from the face's own outline, the ring's corner lines would run through the part's facet edges exactly
+  // (where the BSP can't decide): the whole ring is shifted sideways a few microns (never under ~2 µm).
+  const su = 0.0041 + nudge, sv = 0.0029 + nudge * 0.6;
+  const P = (q, w) => { const a = q[0] + su, b = q[1] + sv; return new Vec(U[0] * a + V[0] * b + W[0] * w, U[1] * a + V[1] * b + W[1] * w, U[2] * a + V[2] * b + W[2] * w); };
+  const polys = [];
+  const quad = (a, b, c, d) => {
+    for (const t of [[a, b, c], [a, c, d]]) {
+      const n = t[1].minus(t[0]).cross(t[2].minus(t[0]));
+      if (n.length() > 1e-10) polys.push(new Polygon(t));
+    }
+  };
+  for (let i = 0; i < m; i++) {
+    const j = (i + 1) % m;
+    quad(P(outer[i], w0), P(outer[j], w0), P(outer[j], w1), P(outer[i], w1)); // the outside, facing out
+    quad(P(outer[j], w0), P(outer[i], w0), P(rings[0].ring[i], w0), P(rings[0].ring[j], w0)); // the bottom, facing down
+    quad(P(outer[i], w1), P(outer[j], w1), P(rings.at(-1).ring[j], w1), P(rings.at(-1).ring[i], w1)); // the top, facing up
+    for (let l = 0; l + 1 < rings.length; l++) { // the curve, facing in
+      const A = rings[l], B = rings[l + 1];
+      quad(P(A.ring[j], A.w), P(A.ring[i], A.w), P(B.ring[i], B.w), P(B.ring[j], B.w));
+    }
+  }
+  return new Solid(polys);
+}
+
+// Convex hull (counter-clockwise, no collinear points) of [u, v] points.
+function convexHull(points) {
+  const p = [...new Map(points.map((q) => [`${Math.round(q[0] * 1e4)},${Math.round(q[1] * 1e4)}`, q])).values()].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (p.length < 3) return p;
+  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lower = [], upper = [];
+  for (const q of p) { while (lower.length >= 2 && cross(lower.at(-2), lower.at(-1), q) <= 1e-9) lower.pop(); lower.push(q); }
+  for (const q of p.slice().reverse()) { while (upper.length >= 2 && cross(upper.at(-2), upper.at(-1), q) <= 1e-9) upper.pop(); upper.push(q); }
+  return lower.slice(0, -1).concat(upper.slice(0, -1));
+}
+
+function polyArea(p) {
+  let a = 0;
+  for (let i = 0; i < p.length; i++) { const q = p[(i + 1) % p.length]; a += p[i][0] * q[1] - q[0] * p[i][1]; }
+  return a / 2;
+}
+
+// A convex counter-clockwise outline moved in by d (out when negative), each edge parallel to where it was; null when
+// an edge would turn round (corners tighter than d).
+function inset(p, d) {
+  const m = p.length, out = [];
+  for (let i = 0; i < m; i++) {
+    const a = p[(i + m - 1) % m], b = p[i], c = p[(i + 1) % m];
+    const e1 = [b[0] - a[0], b[1] - a[1]], e2 = [c[0] - b[0], c[1] - b[1]], l1 = Math.hypot(...e1), l2 = Math.hypot(...e2);
+    const n1 = [-e1[1] / l1, e1[0] / l1], n2 = [-e2[1] / l2, e2[0] / l2], k = 1 + n1[0] * n2[0] + n1[1] * n2[1];
+    out.push([b[0] + (d * (n1[0] + n2[0])) / k, b[1] + (d * (n1[1] + n2[1])) / k]);
+  }
+  for (let i = 0; i < m; i++) {
+    const a = p[i], b = p[(i + 1) % m], A = out[i], B = out[(i + 1) % m];
+    if ((b[0] - a[0]) * (B[0] - A[0]) + (b[1] - a[1]) * (B[1] - A[1]) <= 0) return null;
+  }
+  return out;
 }
 
 // A move as a function of a point: turned about its axis through `about` (by default the middle of `b`), then shifted.
@@ -237,6 +436,65 @@ export function flats(positions, limit = 14) {
     else Object.assign(out, { normal: g.n.map((n) => round(n)), offset: round(g.d) });
     return out;
   });
+}
+
+// The straight, sharp edges of a part along x, y or z (where to round or bevel), longest first → [{axis, at: [a, b],
+// from, to, corner: "outside" | "inside", toward: "+x+y" (the open side), angle (between the faces' normals)}].
+// Edges of facets under 40° (curves, already-rounded edges) are left out.
+export function edges(positions, limit = 24) {
+  const key = (i) => `${Math.round(positions[i] * 1e4)},${Math.round(positions[i + 1] * 1e4)},${Math.round(positions[i + 2] * 1e4)}`;
+  const normal = (i) => {
+    const ux = positions[i + 3] - positions[i], uy = positions[i + 4] - positions[i + 1], uz = positions[i + 5] - positions[i + 2];
+    const vx = positions[i + 6] - positions[i], vy = positions[i + 7] - positions[i + 1], vz = positions[i + 8] - positions[i + 2];
+    const n = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx], l = Math.hypot(...n);
+    return l > 1e-12 ? n.map((c) => c / l) : null;
+  };
+  const sides = new Map();
+  for (let i = 0; i + 8 < positions.length; i += 9) {
+    const n = normal(i);
+    if (!n) continue;
+    for (let j = 0; j < 3; j++) {
+      const p = i + j * 3, q = i + ((j + 1) % 3) * 3, r = i + ((j + 2) % 3) * 3;
+      const d = [0, 1, 2].map((k) => positions[q + k] - positions[p + k]), len = Math.hypot(...d);
+      const axis = d.findIndex((c) => Math.abs(c) > len * 0.9999);
+      if (axis < 0 || len < 1e-4) continue;
+      const kp = key(p), kq = key(q), k = kp < kq ? kp + '|' + kq : kq + '|' + kp;
+      let s = sides.get(k);
+      if (!s) sides.set(k, (s = { axis, p, q, faces: [] }));
+      s.faces.push({ n, r });
+    }
+  }
+  const runs = new Map();
+  for (const s of sides.values()) {
+    if (s.faces.length !== 2) continue;
+    const [f1, f2] = s.faces, dot = f1.n[0] * f2.n[0] + f1.n[1] * f2.n[1] + f1.n[2] * f2.n[2];
+    const angle = (Math.acos(Math.max(-1, Math.min(1, dot))) * 180) / Math.PI;
+    if (angle < 40) continue;
+    const behind = [0, 1, 2].reduce((t, k) => t + f1.n[k] * (positions[f2.r + k] - positions[s.p + k]), 0);
+    const [ka, kb] = s.axis === 0 ? [1, 2] : s.axis === 1 ? [0, 2] : [0, 1];
+    const bis = [f1.n[ka] + f2.n[ka], f1.n[kb] + f2.n[kb]];
+    if (Math.abs(bis[0]) < 0.2 || Math.abs(bis[1]) < 0.2) continue; // its open side isn't along both axes
+    const corner = behind < 0 ? 'outside' : 'inside';
+    const toward = (bis[0] > 0 ? '+' : '-') + 'xyz'[ka] + (bis[1] > 0 ? '+' : '-') + 'xyz'[kb];
+    const a = round(positions[s.p + ka]), b = round(positions[s.p + kb]);
+    const w0 = Math.min(positions[s.p + s.axis], positions[s.q + s.axis]), w1 = Math.max(positions[s.p + s.axis], positions[s.q + s.axis]);
+    const id = `${s.axis}|${a}|${b}|${corner}|${toward}`;
+    let list = runs.get(id);
+    if (!list) runs.set(id, (list = { axis: 'xyz'[s.axis], at: [a, b], corner, toward, angle: Math.round(angle), spans: [] }));
+    list.spans.push([w0, w1]);
+  }
+  const out = [];
+  for (const g of runs.values()) {
+    g.spans.sort((x, y) => x[0] - y[0]);
+    let cur = null;
+    for (const [w0, w1] of g.spans) {
+      if (cur && w0 <= cur[1] + 0.01) cur[1] = Math.max(cur[1], w1);
+      else { if (cur) out.push({ ...g, from: cur[0], to: cur[1] }); cur = [w0, w1]; }
+    }
+    if (cur) out.push({ ...g, from: cur[0], to: cur[1] });
+  }
+  return out.filter((e) => e.to - e.from >= 2).sort((x, y) => (y.to - y.from) - (x.to - x.from)).slice(0, limit)
+    .map(({ spans, ...e }) => ({ ...e, from: round(e.from), to: round(e.to) }));
 }
 
 // The model cut by a plane (axis "x" | "y" | "z" at a coordinate) → line segments in the plane's two other axes

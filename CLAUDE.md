@@ -19,7 +19,10 @@ build/ by `composer build`), plain ES modules in public/js (no build step, no pa
   {base, lid, board, size, notes}; heights from `measure()`. Board coordinates: from its left-front corner, edges
   front (y = 0), back, left (x = 0), right; ports `at` along the edge to the centre, `z` above the board's top.
 - **Watertight**: BSP output has T-junctions; `Solid.watertight()` stitches them (exact coordinates, 0.1 µm keys for
-  merging, slivers dropped, centre fans) and is what the view and every export use. Geometry that only *touches*
+  merging, slivers dropped, centre fans), then welds in 32-bit floats (points within 0.2 µm made one, folded triangles
+  and back-to-back flaps dropped) and closes sub-micron cracks along open edges only (`closeCracks`); it's what the view
+  and every export use. Count gaps in final triangles with `openEdgesIn(positions)`, not `fromTriangles(...).openEdges()`
+  (stitching again can drop slivers and report gaps that aren't there). Geometry that only *touches*
   (tangent standoff and wall) can't be closed: the generator joins such parts (standoff webs) instead. Tests check
   every board × lid option for open edges; keep them green after any geometry change.
 - **Files** (`files.js`): binary STL out, STL in (binary/ASCII), 3MF out (stored zip, indexed mesh, millimetres,
@@ -32,7 +35,11 @@ build/ by `composer build`), plain ES modules in public/js (no build step, no pa
   Parts tab; main.js draws a model as `part:<i>` meshes.
 - **Model edits** (`model-edits.js`): {op add|cut, shape (marks' outlines), at [x,y,z] in the FILE's coordinates,
   facing ±x/±y/±z (outward side; u/v frames as marks' placer), go in|out, depth, repeat, off?}, or {op move, part, by,
-  turn? {axis, angle, about?}} (a whole part; moves before the first add/cut only move the triangles); `normalizeEdits` is the
+  turn? {axis, angle, about?}} (a whole part; moves before the first add/cut only move the triangles), or {op
+  round|chamfer, axis, at [a, b], toward "+x+y", from, to, size, corner outside|inside} (a straight edge: a prism of
+  square-minus-arc, stopping 0.05 mm short of the ends) or {op round|chamfer, face, at, size} (a convex face's whole
+  rim: a ring lofted through insets of its outline, shifted a few µm off the facet edges). Tools cross the faces at ~10°
+  (radius 1.5 % bigger), never tangent: tangency leaves slivers. `edges()` lists sharp straight edges for the agent; `normalizeEdits` is the
   checker, `applyEdits` makes them in order with `subtractLocal`/`unionLocal` (csg.js: faces away from the tool pass
   through untouched; plain BSP ops split a dense mesh's every face and leave slivers), rebuilding with micron nudges
   when not closed. Run in `edits-worker.js` (module worker; falls back to the page). main.js: part.orig (file) → raw
