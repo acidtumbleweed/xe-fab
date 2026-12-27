@@ -4,9 +4,10 @@ namespace XeFab;
 
 /**
  * The library: one JSON file per project in the data folder's projects/, and an imported model's file beside it in
- * models/ (<id>.<format>, as it came). A project is either a case designed here (kind "case", with a design) or a model
- * brought in from a file (kind "model": STL, 3MF, OBJ, STEP or a zip of them), whose parts the page names, colours
- * and hides (`parts`). Both carry what's needed to order a print: status, service, material, price and notes.
+ * models/ (<id>.<format>, as it came). A project is a case designed here (kind "case", with a design), a part made here
+ * from a recipe of shapes (kind "build": figures, game pieces, kit parts; the recipe is kept as its design), or a model
+ * brought in from a file (kind "model": STL, 3MF, OBJ, STEP or a zip of them). The page names, colours and hides a
+ * build's or a model's parts (`parts`). Both carry what's needed to order a print: status, service, material, price and notes.
  *
  * The design itself is the page's business (public/js/design.js checks it): here it is only kept, as JSON, up to
  * MAX_DESIGN bytes.
@@ -14,7 +15,8 @@ namespace XeFab;
 final class Projects
 {
     public const STATUSES = ['draft', 'ready', 'ordered', 'received', 'archived'];
-    public const KINDS = ['case', 'model'];
+    public const KINDS = ['case', 'model', 'build'];
+    private const DESIGNED = ['case', 'build']; // kept as a design (a case's, or a build's recipe)
     public const MAX_DESIGN = 200_000;
     public const MAX_MODEL = 60_000_000;
     private const ORDER_TEXT = ['service' => 80, 'material' => 60, 'color' => 40, 'currency' => 8, 'orderedAt' => 10, 'tracking' => 120, 'link' => 300];
@@ -46,7 +48,7 @@ final class Projects
     /** A new project from {name, kind, design?}. */
     public static function Create(array $in): array
     {
-        $kind = in_array($in['kind'] ?? 'case', self::KINDS, true) ? (string)($in['kind'] ?? 'case') : throw new \InvalidArgumentException('A project is a case or a model.');
+        $kind = in_array($in['kind'] ?? 'case', self::KINDS, true) ? (string)($in['kind'] ?? 'case') : throw new \InvalidArgumentException('A project is a case, a build or a model.');
         $now = gmdate('Y-m-d\TH:i:s\Z');
         $p = [
             'id' => Storage::Id(),
@@ -55,7 +57,7 @@ final class Projects
             'status' => 'draft',
             'notes' => '',
             'order' => self::Order([]),
-            'design' => $kind === 'case' ? self::Design($in['design'] ?? null) : null,
+            'design' => in_array($kind, self::DESIGNED, true) ? self::Design($in['design'] ?? null) : null,
             'model' => null,
             'parts' => [],
             'edits' => [],
@@ -92,8 +94,8 @@ final class Projects
         }
         if (array_key_exists('design', $in))
         {
-            if ($p['kind'] !== 'case')
-                throw new \InvalidArgumentException('Only a case has a design.');
+            if (!in_array($p['kind'], self::DESIGNED, true))
+                throw new \InvalidArgumentException('Only a case or a build has a design.');
             $p['design'] = self::Design($in['design']);
         }
         $p['updated'] = gmdate('Y-m-d\TH:i:s\Z');
@@ -202,7 +204,7 @@ final class Projects
     private static function Design(mixed $design): array
     {
         if (!is_array($design))
-            throw new \InvalidArgumentException('A case needs a design.');
+            throw new \InvalidArgumentException('A case or a build needs a design.');
         $json = json_encode($design, JSON_UNESCAPED_SLASHES);
         if ($json === false || strlen($json) > self::MAX_DESIGN)
             throw new \InvalidArgumentException('The design is too big.');

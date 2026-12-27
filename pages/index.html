@@ -1,7 +1,7 @@
 <layout title="xe-fab" desktop="{desktop}" opening="{opening}">
     <header class="toolbar">
         <span class="app-name">xe-fab</span>
-        <button type="button" class="button primary" id="new-case" title="A new case for a board (Ctrl+N)">New case</button>
+        <button type="button" class="button primary" id="new-case" title="A new case for a board, or a part made from shapes: a figure, a game piece, a kit part (Ctrl+N)">New…</button>
         <button type="button" class="button" id="open-file" title="Open an .xefab design, or a model: STL, 3MF, OBJ, STEP, or a zip of them (Ctrl+O)">Open…</button>
         <span class="spacer"></span>
         <span class="save-state muted" id="save-state" aria-live="polite"></span>
@@ -24,7 +24,7 @@
                 </select>
             </div>
             <ul class="projects" id="projects"></ul>
-            <p class="library-empty muted" id="library-empty" hidden>No projects yet. Start with <strong>New case</strong>, or open a model (STL, 3MF, OBJ, STEP or a zip).</p>
+            <p class="library-empty muted" id="library-empty" hidden>No projects yet. Start with <strong>New…</strong> (a case for a board, or a figure, game piece or kit part made from shapes), or open a model (STL, 3MF, OBJ, STEP or a zip).</p>
         </aside>
 
         <section class="stage" aria-label="3D view">
@@ -52,8 +52,8 @@
             <div class="stage-info" id="stage-info"></div>
             <div class="stage-empty" id="stage-empty">
                 <h2>Parts to have made, ready to print</h2>
-                <p>Design a case for a board (or describe it to the assistant), or open a model, then export STL or 3MF files to send to a print service. Your projects and their orders are kept on the left.</p>
-                <button type="button" class="button primary" id="new-case-2">New case</button>
+                <p>Design a case for a board, make a figure, a game piece or a kit from shapes (or describe it to the assistant), or open a model, then export STL or 3MF files to send to a print service. Your projects and their orders are kept on the left.</p>
+                <button type="button" class="button primary" id="new-case-2">New…</button>
             </div>
         </section>
 
@@ -80,7 +80,11 @@
 
     <div class="sheet" id="new-sheet" hidden>
         <form class="sheet-box" id="new-form">
-            <h2>New case</h2>
+            <h2 id="new-title">New case</h2>
+            <fieldset class="boards" id="kind-choices"><legend>What are you making?</legend>
+                <label class="board-choice"><input type="radio" name="kind" value="case" checked><span><strong>A case for a board</strong><span class="muted small"> Arduino, ESP32, Raspberry Pi and others</span></span></label>
+                <label class="board-choice"><input type="radio" name="kind" value="build"><span><strong>Something made from shapes</strong><span class="muted small"> a figure, a game piece, a doll, a model kit, a holder…</span></span></label>
+            </fieldset>
             <label class="field">Name <input class="input" name="name" maxlength="120" placeholder="Weather station"></label>
             <fieldset class="boards" id="board-choices"><legend>Board</legend></fieldset>
             <label class="field" id="describe-field" hidden>Describe it for the assistant (optional)

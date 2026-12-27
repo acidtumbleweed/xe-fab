@@ -81,9 +81,9 @@ test('updates change only what is given; the order is merged and checked', funct
     refused(fn() => Projects::Update($p['id'], ['order' => ['link' => 'javascript:alert(1)']]), 'http');
 });
 
-test('a case needs a design; a model has none', function () {
+test('a case needs a design; a model has none; other kinds are refused', function () {
     refused(fn() => Projects::Create(['name' => 'x', 'kind' => 'case']), 'design');
-    refused(fn() => Projects::Create(['name' => 'x', 'kind' => 'drawing']), 'case or a model');
+    refused(fn() => Projects::Create(['name' => 'x', 'kind' => 'drawing']), 'a case, a build or a model');
     $m = Projects::Create(['name' => 'Bracket', 'kind' => 'model']);
     refused(fn() => Projects::Update($m['id'], ['design' => []]), 'Only a case');
 });
@@ -244,6 +244,34 @@ test('a model keeps its edits (a list of objects); a case has none; a new file c
     refused(fn() => Projects::Update($case['id'], ['edits' => []]), 'Only a model');
     $stl = str_repeat("\0", 80) . pack('V', 1) . str_repeat("\0", 50);
     same([], Projects::SaveModel($p['id'], $stl, 'cam.stl')['edits']);
+});
+
+test('a build keeps its recipe as its design; the assistant reads and writes it', function () {
+    $recipe = ['format' => 1, 'parts' => [['name' => 'Pawn', 'shapes' => [['shape' => 'sphere', 'r' => 5]]]]];
+    $p = Projects::Create(['name' => 'Pawn', 'kind' => 'build', 'design' => $recipe]);
+    same(['build', $recipe], [$p['kind'], $p['design']]);
+    same('fine', Projects::Update($p['id'], ['design' => ['detail' => 'fine'] + $recipe])['design']['detail']);
+    refused(fn() => Projects::Create(['name' => 'Bare', 'kind' => 'build']), 'needs a design');
+    refused(fn() => Projects::Update($p['id'], ['edits' => []]), 'Only a model');
+    same('build', Projects::Duplicate($p['id'])['kind']);
+    // A reply's recipe: wrapped, or written bare; with parts settings; never for a case or a model.
+    $wrapped = XeFab\Assistant::Reply(['text' => "A pawn.\n```json\n{\"build\": {\"format\": 1, \"parts\": [{\"name\": \"P\", \"shapes\": []}]}, \"parts\": [{\"part\": 0, \"color\": \"#112233\"}]}\n```"], 'build', 'chat');
+    same(['P', [['part' => 0, 'color' => '#112233']], 'A pawn.'], [$wrapped['build']['parts'][0]['name'], $wrapped['parts'], $wrapped['text']]);
+    $bare = XeFab\Assistant::Reply(['text' => "```json\n{\"format\": 1, \"parts\": [{\"name\": \"Q\", \"shapes\": [{\"shape\": \"box\"}]}]}\n```"], 'build', 'chat');
+    same(['Q', 'Here it is.'], [$bare['build']['parts'][0]['name'], $bare['text']]);
+    same(false, isset(XeFab\Assistant::Reply(['text' => "x\n```json\n{\"build\": {\"parts\": []}}\n```"], false, 'chat')['build']), 'a model takes no recipe');
+    $look = XeFab\Assistant::Reply(['text' => "Let me see.\n```json\n{\"sections\": [{\"axis\": \"z\", \"at\": 10}]}\n```"], 'build', 'chat');
+    same([['axis' => 'z', 'at' => 10.0]], $look['sections']);
+    // Its context: the recipe, what the app noticed, the parts as made.
+    $context = (new ReflectionMethod(XeFab\Assistant::class, 'Context'))->invoke(null, $p, ['design' => $recipe, 'problems' => ['Pawn shape 1: sphere needs r'], 'parts' => [['name' => 'Pawn', 'min' => [-5, -5, 0], 'max' => [5, 5, 10], 'size' => [10, 10, 10], 'volume' => 523.6]]]);
+    foreach (['--- current recipe ---', '"shape":"sphere"', '- Pawn shape 1: sphere needs r', '- part 0 "Pawn": from (-5, -5, 0) to (5, 5, 10), size 10 x 10 x 10, 0.52 cm3'] as $want)
+        same(true, str_contains($context, $want), $want);
+    // Its prompt carries the shapes, the making notes and the whole weapons rule.
+    $system = (new ReflectionMethod(XeFab\Assistant::class, 'System'))->invoke(null, 'build');
+    foreach (['A BUILD is a recipe of shapes', 'ball joint', 'Weapons:', 'clearly miniature', 'never a separate part'] as $want)
+        same(true, str_contains($system, $want), $want);
+    foreach (['case', 'model'] as $kind)
+        same(true, str_contains((new ReflectionMethod(XeFab\Assistant::class, 'System'))->invoke(null, $kind), 'Weapons:'), $kind);
 });
 
 exec('rm -rf ' . escapeshellarg($data));

@@ -104,6 +104,16 @@ export function textQuads(text, h, stroke) {
   return { quads, width };
 }
 
+// The strokes of a line of text, centred on (0, 0): [[ax, ay, bx, by], ...] (the centre lines; letters h tall).
+export function textSegments(text, h) {
+  const s = h / 6, chars = [...String(text).toUpperCase()], width = (chars.length * 6 - 2) * s, out = [];
+  chars.forEach((ch, i) => {
+    for (const line of PARSED[ch] || []) for (let k = 0; k + 1 < line.length; k++)
+      out.push([-width / 2 + i * 6 * s + line[k][0] * s, -h / 2 + line[k][1] * s, -width / 2 + i * 6 * s + line[k + 1][0] * s, -h / 2 + line[k + 1][1] * s]);
+  });
+  return out;
+}
+
 export function textWidth(text, h) {
   return ([...text].length * 6 - 2) * (h / 6);
 }

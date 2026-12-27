@@ -1,6 +1,7 @@
 // xe-fab's page: the library (left), the 3D view (middle) and the project's tabs (right). A case project is rebuilt
 // from its design on every change and saved a moment later; a model project shows the file it was made from, with
-// its edits (model-edits.js) made.
+// its edits (model-edits.js) made; a build project (figures, game pieces, kit parts) is made from its recipe of shapes
+// (sculpt.js), a draft first and then the recipe's own detail, and shown and exported like a model's parts.
 
 import { api, get, post, remove } from './api.js';
 import { assistantPanel } from './assistant.js';
@@ -16,12 +17,15 @@ import { applyEditsAsync, boundsOf, corners, edges, flats, normalizeEdits } from
 import { partsPanel } from './parts-panel.js';
 import { loadImage, sectionTile, sheet } from './pictures.js';
 import { STATUSES, orderForm } from './order-form.js';
-import { Viewer } from './viewer.js';
+import { recipePanel } from './recipe-panel.js';
+import { makeBuildAsync, newBuild, normalizeBuild } from './sculpt.js';
+import { Viewer, smoothNormals } from './viewer.js';
 
 const DESKTOP = document.body.dataset.desktop === 'yes';
 const COLORS = { base: [0.33, 0.58, 0.86, 1], lid: [0.93, 0.6, 0.27, 1], board: [0.18, 0.55, 0.33, 1], model: [0.72, 0.74, 0.8, 1] };
 const SAVE_AFTER = 600;
 const MODEL_LABEL = { stl: 'STL model', '3mf': '3MF model', obj: 'OBJ model', step: 'STEP model', zip: 'Zip of models' };
+const isParts = (p) => p?.kind === 'model' || p?.kind === 'build'; // shown as parts (a file's, or a recipe's)
 
 let projects = [];
 let current = null;      // the open project, with its design
@@ -33,6 +37,9 @@ let modelEdits = { edits: [], problems: [], notes: [] }; // the edits checked, a
 let editRun = 0;
 let spread = false;      // a model's parts drawn apart
 let caseNotes = [];      // what normalize() changed and the builder noted, for the assistant
+let buildNotes = [];     // a build's: what normalizeBuild() changed and making it noticed
+let buildRun = 0;
+let buildReady = Promise.resolve(); // settles when the recipe's own detail is made (exports wait for it)
 
 const viewer = new Viewer($('#view'));
 const form = designForm($('#design-panel'), { onChange: (d) => { rebuild(d); queueSave({ design: normalize(d).design }); } });
@@ -41,34 +48,50 @@ const order = orderForm($('#order-panel'), {
   onCopy: async (text) => { await copy(text); toast('Order summary copied.'); },
 });
 const edits = editsPanel({ onChange: (list) => setEdits(list) });
+const recipe = recipePanel({ onChange: (raw) => useBuild(raw) });
 const partsList = partsPanel($('#design-panel'), {
   onChange: (settings) => { if (current) { current.parts = settings; queueSave({ parts: settings }); drawModel(); } },
   onHighlight: (i) => highlight(i),
   onExport: (i, kind) => exportParts([i], kind),
-  footer: edits.root,
+  footer: el('div', {}, edits.root, recipe.root),
 });
 const showTab = tabs($('#tabs'), $('#panel'), 'xefab.tab');
 const assistant = assistantPanel($('#assistant-panel'), {
   desktop: DESKTOP,
   project: () => current,
-  facts: () => current?.kind === 'case' ? { design: normalize(form.get()).design, problems: caseNotes } : modelFacts(),
+  facts: () => current?.kind === 'case' ? { design: normalize(form.get()).design, problems: caseNotes } : current?.kind === 'build' ? buildFacts() : modelFacts(),
   boards: () => Object.entries(BOARDS).filter(([key]) => key !== 'custom').map(([key, b]) => ({ key, ...b })),
   // What a reply changes ({design}, or {edits?, parts?: settings to change} for a model, or {edits, settings} from
   // state()), made → what checking it changed. state() is what Undo goes back to.
   apply: async (change) => {
     if (change.design) { const problems = useDesign(change.design); viewer.fit(); return problems; }
+    if (change.build) { const problems = await useBuild(change.build, change.settings || null, change.parts); viewer.fit(); return problems; }
     if (change.settings || change.parts) setParts(change.settings, change.parts);
     if (change.edits) await setEdits(change.edits);
     return change.edits ? modelEdits.problems : [];
   },
   state: () => current?.kind === 'case'
     ? { design: normalize(form.get()).design }
-    : { edits: (current?.edits || []).map((e) => ({ ...e })), settings: (current?.parts || []).map((s) => ({ ...s })) },
+    : current?.kind === 'build'
+      ? { build: JSON.parse(JSON.stringify(current.design)), settings: (current?.parts || []).map((s) => ({ ...s })) }
+      : { edits: (current?.edits || []).map((e) => ({ ...e })), settings: (current?.parts || []).map((s) => ({ ...s })) },
   // Pictures of the project as it is now, sent with each message (and to check a change): data: URLs.
   views: () => current?.kind === 'case' ? renders().then((r) => (r ? [r] : [])) : modelViews(),
   sections: (list) => modelSections(list),
   toast: (text, kind) => toast(text, kind),
 });
+
+// A build's facts for the assistant: the recipe, what checking and making it noticed, each part's bounds as made.
+function buildFacts() {
+  return {
+    design: current.design,
+    problems: buildNotes,
+    parts: model ? model.parts.map((p, i) => {
+      const b = boundsOf(p.raw);
+      return { name: partsList.nameOf(i), min: b.min, max: b.max, size: p.info.size, volume: p.info.volume, hidden: partsList.hidden(i), triangles: p.info.triangles };
+    }) : [],
+  };
+}
 
 // A model's facts for the assistant: each part's bounds and flat surfaces in the file's coordinates, the edits.
 function modelFacts() {
@@ -85,7 +108,7 @@ function modelFacts() {
 
 // Parts' settings from the assistant: all of them (an undo) or some changed ([{part, hidden?, name?, color?}]).
 function setParts(all, changes) {
-  if (!current || current.kind !== 'model' || !model) return;
+  if (!isParts(current) || !model) return;
   const settings = all ? all.map((s) => ({ ...s })) : model.parts.map((_, i) => ({ ...((current.parts || [])[i] || {}) }));
   for (const c of changes || []) {
     if (!Number.isInteger(c.part) || c.part < 0 || c.part >= model.parts.length) continue;
@@ -197,6 +220,71 @@ function useDesign(raw) {
   return problems;
 }
 
+// A recipe from the assistant, the panel or an undo (with the parts' settings: all of them, or some changed): checked,
+// saved, and made: a draft at once, then the recipe's own detail. → what checking it changed, once the draft shows.
+let buildDraft = Promise.resolve();
+async function useBuild(raw, settings = null, changes = null, save = true) {
+  if (!current || current.kind !== 'build') return [];
+  const { build, problems } = normalizeBuild(raw);
+  current.design = build;
+  if (save) queueSave({ design: build });
+  recipe.set(build, problems);
+  const run = ++buildRun;
+  const id = current.id;
+  buildNotes = problems;
+  if (!build.parts.length) {
+    model = null;
+    viewer.clear();
+    showInfo([], problems);
+    return problems;
+  }
+  const show = (made, final) => {
+    if (run !== buildRun || !current || current.id !== id) return;
+    const all = meshBounds(concat(made.parts.map((p) => p.positions).filter((x) => x.length)));
+    const offset = all.min[0] === Infinity ? [0, 0, 0] : [-(all.min[0] + all.max[0]) / 2, -(all.min[1] + all.max[1]) / 2, -all.min[2]];
+    const fresh = !model || model.parts.length !== made.parts.length;
+    model = { file: current.name, format: 'build', bytes: null, offset, parts: [], notes: [], middle: [0, 0, all.min[2] === Infinity ? 0 : (all.max[2] - all.min[2]) / 2], final };
+    model.parts = made.parts.map((p) => ({ name: p.name, color: p.color || null, orig: p.positions, raw: p.positions }));
+    model.parts.forEach((part) => { place(part); part.normals = smoothNormals(part.raw); });
+    buildNotes = [...problems, ...made.notes];
+    let next = settings || current.parts || [];
+    if (changes) {
+      current.parts = next;
+      setParts(null, changes);
+      next = current.parts;
+      changes = null;
+    } else if (settings) {
+      current.parts = settings.map((s) => ({ ...s }));
+      queueSave({ parts: current.parts });
+    }
+    partsList.set(model.parts.map((part) => ({ name: part.name, color: part.color, ...part.info })), current.parts);
+    drawModel();
+    if (fresh) viewer.fit();
+  };
+  const detail = build.detail || 'normal';
+  recipe.busy('Making a draft…');
+  let finished;
+  buildReady = new Promise((ok) => { finished = ok; });
+  buildDraft = makeBuildAsync(build, 'draft').then((made) => {
+    show(made, detail === 'draft');
+    if (run !== buildRun) return;
+    if (detail === 'draft') { recipe.busy(''); finished(); return; }
+    recipe.busy(`Draft shown; making the ${detail} mesh…`);
+    makeBuildAsync(build, detail).then((fine) => {
+      show(fine, true);
+      if (run === buildRun) recipe.busy('');
+      finished();
+    }, (err) => { if (run === buildRun) { recipe.busy(''); toast('The ' + detail + ' mesh could not be made: ' + err.message, 'error'); } finished(); });
+  }, (err) => {
+    if (run !== buildRun) return;
+    recipe.busy('');
+    showInfo([], ['It could not be made: ' + err.message]);
+    finished();
+  });
+  await buildDraft;
+  return buildNotes;
+}
+
 // Four views of the case in one picture, for the assistant to check: 3D closed, 3D open, top, front.
 async function renders() {
   if (!shapes || current?.kind !== 'case') return null;
@@ -246,7 +334,7 @@ function drawList() {
       el('span', { class: 'project-name' }, p.name),
       el('span', { class: 'project-meta' },
         el('span', { class: 'badge ' + p.status }, label[p.status] || p.status),
-        el('span', { class: 'muted' }, p.kind === 'model' ? MODEL_LABEL[p.model?.format] || 'Model' : 'Case'))))));
+        el('span', { class: 'muted' }, p.kind === 'model' ? MODEL_LABEL[p.model?.format] || 'Model' : p.kind === 'build' ? 'Made from shapes' : 'Case'))))));
   $('#library-empty').hidden = projects.length > 0;
 }
 
@@ -267,18 +355,27 @@ async function openProject(id) {
   $('#project-name').value = p.name;
   $('#notes').value = p.notes || '';
   document.body.classList.add('has-project');
-  document.body.classList.toggle('is-model', p.kind === 'model');
-  $('[data-tab=design]').textContent = p.kind === 'model' ? 'Parts' : 'Design';
+  document.body.classList.toggle('is-model', isParts(p));
+  document.body.classList.toggle('is-build', p.kind === 'build');
+  $('[data-tab=design]').textContent = isParts(p) ? 'Parts' : 'Design';
   order.set(p);
   viewer.clear();
   model = null;
   modelEdits = { edits: [], problems: [], notes: [] };
   editRun++;
+  buildRun++;
+  buildNotes = [];
   if (p.kind === 'case') {
     partsList.clear();
     const { design, problems } = normalize(p.design);
     form.set(design);
     rebuild(design, problems);
+  } else if (p.kind === 'build') {
+    form.set(null);
+    partsList.clear();
+    shapes = null;
+    showInfo([], ['Making it…']);
+    await useBuild(p.design, null, null, false);
   } else {
     form.set(null);
     await showModel(p);
@@ -347,9 +444,10 @@ async function showModel(p) {
 // The model's parts in the view: colours, shown or hidden, together or apart; and their sizes in the corner.
 function drawModel() {
   if (!model) return;
+  if (model.parts.length !== partsList.count()) return; // a recipe's parts changed: drawn once the list is set
   model.parts.forEach((part, i) => {
     const away = spread ? part.center.map((c, k) => (c - model.middle[k]) * 0.6) : [0, 0, 0];
-    viewer.set('part:' + i, part.shown, rgba(partsList.colorOf(i)), away);
+    viewer.set('part:' + i, part.shown, rgba(partsList.colorOf(i)), away, part.normals);
     viewer.show('part:' + i, !partsList.hidden(i));
   });
   for (const b of $$('[data-spread]')) b.setAttribute('aria-pressed', String((b.dataset.spread === 'apart') === spread));
@@ -485,9 +583,22 @@ function openNewSheet() {
     }
   }
   $('#describe-field').hidden = assistant.status().state !== 'on';
+  newKind();
   $('#new-sheet').hidden = false;
   $('#new-form').elements.name.focus();
 }
+
+// The sheet asks for a board for a case; for something made from shapes, only a name and a description.
+function newKind() {
+  const f = $('#new-form'), build = f.elements.kind.value === 'build';
+  $('#board-choices').hidden = build;
+  $('#new-title').textContent = build ? 'New part made from shapes' : 'New case';
+  f.elements.name.placeholder = build ? 'Knight for the chess set' : 'Weather station';
+  f.elements.describe.placeholder = build
+    ? 'A chess knight in a low-poly style, 45 mm tall on a 25 mm base, with a 6 x 2 mm magnet pocket underneath.'
+    : 'An outdoor weather station with a temperature sensor poking out, mounted on a fence post. Rugged look, vents, my initials on the lid.';
+}
+for (const r of $$('#new-form input[name=kind]')) r.addEventListener('change', newKind);
 
 $('#new-case').addEventListener('click', openNewSheet);
 $('#new-case-2').addEventListener('click', openNewSheet);
@@ -496,11 +607,11 @@ $('#new-sheet').addEventListener('keydown', (e) => { if (e.key === 'Escape') $('
 $('#new-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = e.target;
-  const key = f.elements.board.value;
-  const name = f.elements.name.value.trim() || `${BOARDS[key].name} case`;
+  const key = f.elements.board.value, build = f.elements.kind.value === 'build';
+  const name = f.elements.name.value.trim() || (build ? 'New part' : `${BOARDS[key].name} case`);
   try {
     const describe = f.elements.describe.value.trim();
-    const p = await post('/projects', { name, kind: 'case', design: newDesign(key) }, 'The project could not be made.');
+    const p = await post('/projects', build ? { name, kind: 'build', design: newBuild() } : { name, kind: 'case', design: newDesign(key) }, 'The project could not be made.');
     $('#new-sheet').hidden = true;
     f.reset();
     await loadList();
@@ -590,10 +701,11 @@ async function importFile(name, kind, bytes) {
     } else {
       let data;
       try { data = JSON.parse(new TextDecoder().decode(bytes)); } catch { throw new Error('That is not an xe-fab design.'); }
-      if (!data || !data.xefab || !data.design) throw new Error('That is not an xe-fab design.');
-      const { design } = normalize(data.design);
-      p = await post('/projects', { name: data.name || name.replace(/\.xefab$/i, ''), kind: 'case', design }, 'The design could not be added.');
-      if (data.notes || data.order) await post('/projects/' + p.id, { notes: String(data.notes || ''), order: data.order || {} });
+      if (!data || !data.xefab || !(data.design || data.build)) throw new Error('That is not an xe-fab design.');
+      const title = data.name || name.replace(/\.xefab$/i, '');
+      if (data.build) p = await post('/projects', { name: title, kind: 'build', design: normalizeBuild(data.build).build }, 'The design could not be added.');
+      else p = await post('/projects', { name: title, kind: 'case', design: normalize(data.design).design }, 'The design could not be added.');
+      if (data.notes || data.order || Array.isArray(data.parts)) await post('/projects/' + p.id, { notes: String(data.notes || ''), order: data.order || {}, ...(Array.isArray(data.parts) ? { parts: data.parts } : {}) });
     }
     await loadList();
     await openProject(p.id);
@@ -636,6 +748,7 @@ async function saveBytes(kind, name, bytes) {
 
 // Some of a model's parts (by index), as one STL or as a 3MF with each part named and coloured.
 async function exportParts(indexes, kind) {
+  if (current?.kind === 'build' && model && !model.final) { toast('Making the finished mesh first…'); await buildReady; }
   if (!model || !indexes.length) { toast('Show at least one part to export.'); return null; }
   const parts = indexes.map((i) => ({ name: partsList.nameOf(i), positions: model.parts[i].raw, color: partsList.colorOf(i) }));
   const base = indexes.length === 1 && model.parts.length > 1
@@ -665,10 +778,12 @@ async function exportAs(kind) {
     const base = fileBase();
     const saved = [];
     if (kind === 'xefab') {
-      const data = { xefab: 1, name: current.name, design: normalize(form.get()).design, notes: $('#notes').value, order: { material: current.order.material, color: current.order.color, quantity: current.order.quantity } };
-      if (current.kind !== 'case') { toast('Only a case has a design to save: export it as STL or 3MF.'); return; }
+      if (current.kind === 'model') { toast('A model has no design to save: export it as STL or 3MF.'); return; }
+      const data = { xefab: 1, name: current.name, notes: $('#notes').value, order: { material: current.order.material, color: current.order.color, quantity: current.order.quantity } };
+      if (current.kind === 'build') Object.assign(data, { kind: 'build', build: current.design, parts: current.parts || [] });
+      else data.design = normalize(form.get()).design;
       saved.push(await saveBytes('xefab', base + '.xefab', new TextEncoder().encode(JSON.stringify(data, null, 2))));
-    } else if (current.kind === 'model') {
+    } else if (isParts(current)) {
       const shown = model.parts.map((_, i) => i).filter((i) => !partsList.hidden(i));
       const path = await exportParts(shown, kind);
       if (path) toast('Saved ' + path.split('/').pop() + (shown.length < model.parts.length ? ` (${shown.length} of ${model.parts.length} parts: the hidden ones are left out).` : '.'));
@@ -685,7 +800,7 @@ async function exportAs(kind) {
     }
     const done = saved.filter(Boolean);
     if (done.length) {
-      if (current.kind !== 'model') toast('Saved ' + done.map((p) => p.split('/').pop()).join(', ') + '.');
+      if (!isParts(current) || kind === 'xefab') toast('Saved ' + done.map((p) => p.split('/').pop()).join(', ') + '.');
       if (current.status === 'draft' && kind !== 'xefab') {
         current.status = 'ready';
         order.set(current);

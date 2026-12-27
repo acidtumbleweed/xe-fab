@@ -10,7 +10,7 @@ use Phpxe\Desktop\Desktop;
  * xe-fab's requests: the page (/ and /open?path=…, where the file manager sends files) and a small JSON API.
  *
  *   GET    /projects                         the library (without designs)
- *   POST   /projects                         {name, kind: case|model, design?} → the project
+ *   POST   /projects                         {name, kind: case|build|model, design? (a build's recipe too)} → the project
  *   GET    /projects/<id>                    one project, with its design
  *   POST   /projects/<id>                    {name?, status?, notes?, order?, design?, parts?, edits?} → the project
  *   DELETE /projects/<id>
@@ -27,7 +27,8 @@ use Phpxe\Desktop\Desktop;
  *   POST   /agent/connect                    says hello to xe-agent again → the same
  *   GET    /projects/<id>/chat               the conversation: [messages]
  *   POST   /projects/<id>/chat               {text, images: [data: URLs], views: [data: URLs, not kept], mode: chat | ideas | look,
- *                                              a case's design, problems, boards; a model's parts (bounds, flats), edits}
+ *                                              a case's design, problems, boards; a build's recipe (as design), problems, parts;
+ *                                              a model's parts (bounds, flats), edits}
  *                                             → {mine, reply} (reply.design = a design to check and apply; reply.ideas)
  *   POST   /projects/<id>/chat/review        {renders: [data: URLs], and the same context} → the reply (good, design or edits)
  *   DELETE /projects/<id>/chat               forgets it

@@ -9,6 +9,7 @@ import { FACINGS as FACINGS_ALL, applyEdits, corners, edges, editSolid, flats, n
 import { build, lidForPrinting } from '../public/js/enclosure.js';
 import { indexMesh, meshBounds, meshVolume, readStl, write3mf, writeStl, crc32, zip } from '../public/js/files.js';
 import { readModel, splitBodies } from '../public/js/import.js';
+import { makeBuild, newBuild, normalizeBuild, simplify, surface } from '../public/js/sculpt.js';
 
 let passed = 0, failed = 0;
 const pending = [];
@@ -434,6 +435,63 @@ test('model edits: flat surfaces and sections say where the part is', () => {
   const segs = section(pos, 'x', 0);
   const ys = segs.flatMap((s) => [s[0], s[2]]), zs = segs.flatMap((s) => [s[1], s[3]]);
   assert.deepEqual([Math.min(...ys), Math.max(...ys), Math.min(...zs), Math.max(...zs)], [-5, 5, 0, 4]);
+});
+
+test('builds: a recipe is checked, with what was changed said', () => {
+  const { build, problems } = normalizeBuild({ detail: 'huge', parts: [
+    { name: 'A', color: '#AABBCC', shapes: [{ shape: 'sphere' }, { shape: 'blob' }, { shape: 'lathe', profile: [[1, 2]] }, { shape: 'text', text: '~~' }, { shape: 'box', size: [10, 10, 10], round: 99, op: 'weld' }] },
+    { name: 'Empty', shapes: [] },
+    { name: 'Cut first', shapes: [{ shape: 'cylinder', r: 2, h: 3, op: 'cut' }] },
+  ] });
+  assert.equal(build.detail, 'normal');
+  assert.deepEqual(build.parts.map((p) => p.name), ['A', 'Cut first']);
+  assert.equal(build.parts[0].color, '#aabbcc');
+  assert.deepEqual(build.parts[0].shapes.map((n) => n.shape), ['sphere', 'box']);
+  assert.equal(build.parts[0].shapes[1].round, 5, 'a box rounds at most half its smallest side');
+  for (const want of [/sphere needs r/, /"blob" isn't a shape/, /lathe needs a profile/, /text needs letters/, /op is add, cut or intersect/, /Empty: no shapes/, /first shape cuts from nothing/])
+    assert.ok(problems.some((p) => want.test(p)), String(want));
+  assert.match(normalizeBuild({}).problems[0], /no parts/);
+  assert.match(normalizeBuild({ parts: [{ shapes: [{ shape: 'sphere', r: 1, repeat: { count: [50, 50, 1], step: [1, 1, 1] } }] }] }).problems[0], /too many copies/);
+});
+
+test('builds: every shape and way of joining them makes a closed mesh of the right size', () => {
+  const made = makeBuild(normalizeBuild({ detail: 'draft', parts: [
+    { name: 'Sphere', shapes: [{ shape: 'sphere', r: 10 }] },
+    { name: 'Mix', shapes: [
+      { shape: 'box', size: [30, 20, 10], round: 2 },
+      { shape: 'cylinder', r: 4, h: 12, at: [8, 0, 0], op: 'cut' },
+      { shape: 'capsule', from: [-10, 0, 5], to: [-10, 0, 15], r: 3, r2: 2, blend: 1 },
+      { shape: 'cone', r1: 3, r2: 0, h: 6, at: [0, 6, 8] },
+      { shape: 'torus', R: 5, r: 1, at: [0, 0, -5], turn: [90, 0, 0] },
+      { shape: 'ellipsoid', size: [3, 2, 1], at: [12, 8, 5], mirror: 'x' },
+      { shape: 'extrude', outline: [[0, 0], [6, 0], [3, 5]], h: 2, at: [0, -10, 5], turn: [90, 0, 0] },
+      { shape: 'text', text: 'XE', size: 6, depth: 1, at: [-2, 0, 5], op: 'cut' },
+      { shape: 'group', at: [0, 0, 5], repeat: { count: 6, around: 'z' }, shapes: [{ shape: 'sphere', r: 1, at: [9, 0, 0] }] },
+      { shape: 'lathe', profile: [[0, 0], [4, 0], [2, 8]], at: [0, 0, -12] },
+    ] },
+    { name: 'Lens', shapes: [{ shape: 'sphere', r: 6, at: [0, 0, -3] }, { shape: 'sphere', r: 6, at: [0, 0, 3], op: 'intersect' }] },
+    { name: 'Gone', shapes: [{ shape: 'sphere', r: 2 }, { shape: 'box', size: [9, 9, 9], op: 'cut' }] },
+  ] }).build);
+  for (const p of made.parts.slice(0, 3)) assert.equal(openEdgesIn(p.positions), 0, p.name + ' is closed');
+  const sphere = made.parts[0].positions, b = meshBounds(sphere);
+  assert.ok(Math.abs(meshVolume(sphere) - (4 / 3) * Math.PI * 1000) < 40 && Math.abs(b.max[2] - 10) < 0.05, 'a sphere the size it says: ' + meshVolume(sphere));
+  const lens = meshBounds(made.parts[2].positions);
+  assert.ok(Math.abs(lens.max[2] - lens.min[2] - 6) < 0.1 && Math.abs(lens.max[0] - Math.sqrt(27)) < 0.1, 'an intersect keeps only the overlap');
+  assert.equal(made.parts[3].positions.length, 0);
+  assert.match(made.notes[0], /Gone: nothing is left/);
+  assert.ok(made.parts[0].positions.length / 9 < 20000, 'simplified: ' + made.parts[0].positions.length / 9);
+});
+
+test('builds: thin sheets still close, and simplifying keeps the shape', () => {
+  const sheet = surface((x, y, z) => Math.max(Math.abs(z) - 0.02, Math.abs(x) - 5, Math.abs(y) - 5), [[-5, -5, -0.02], [5, 5, 0.02]], 0.25);
+  assert.equal(openEdgesIn(new Float32Array([...sheet.tris].flatMap((v) => [sheet.verts[v * 3], sheet.verts[v * 3 + 1], sheet.verts[v * 3 + 2]]))), 0, 'a sheet thinner than the grid');
+  const ball = surface((x, y, z) => Math.hypot(x, y, z) - 5, [[-5, -5, -5], [5, 5, 5]], 0.2);
+  const few = simplify(ball, 0.02);
+  assert.ok(few.length / 9 < ball.tris.length / 6, 'far fewer triangles');
+  assert.equal(openEdgesIn(few), 0);
+  assert.ok(Math.abs(meshVolume(few) - (4 / 3) * Math.PI * 125) < 314 * 0.03, 'within the tolerance all over: ' + meshVolume(few));
+  const piece = makeBuild(normalizeBuild(newBuild()).build, 'draft').parts[0].positions;
+  assert.equal(openEdgesIn(piece), 0, 'the starting piece');
 });
 
 for (const run of pending) await run();

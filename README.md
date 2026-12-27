@@ -1,10 +1,9 @@
 # xe-fab
 
 Parts to have made, from design to delivery. Design a case for an Arduino, ESP32 or Raspberry Pi project (pick a board,
-adjust the case), or open a model made elsewhere (STL, 3MF, OBJ, STEP, or a zip of them) and see its parts; see it in
-3D, export STL or 3MF for a print service, and keep
-track of what you ordered from whom. Cases are the first thing it designs; the library, viewer, exports and orders work
-for any part.
+adjust the case), make figures, game pieces, dolls and model-kit parts from shapes, or open a model made elsewhere (STL,
+3MF, OBJ, STEP, or a zip of them) and see its parts; see it in 3D, export STL or 3MF for a print service, and keep
+track of what you ordered from whom. The library, viewer, exports and orders work for any part.
 
 It's a [phpxe-desktop](https://github.com/acidtumbleweed/phpxe-desktop) app: PHP 8.2 and plain ES modules, no packages,
 no build step for the scripts. The geometry (solid booleans, STL, 3MF, OBJ, zip) is all in `public/js`; STEP files are
@@ -24,8 +23,17 @@ In a browser: `composer build && php -S 127.0.0.1:8191 -t public public/index.ph
 
 ## Using it
 
-- **New case** (Ctrl+N): choose a board. The case is built around it: walls, floor, standoffs under its mounting holes
-  (pads and corner posts when it has none), openings for its ports, and a lid.
+- **New…** (Ctrl+N): a case for a board, or something made from shapes. For a case, choose a board: the case is built
+  around it (walls, floor, standoffs under its mounting holes, or pads and corner posts when it has none, openings for
+  its ports, and a lid). With the assistant on, describe it and the first version is made straight away.
+- **Made from shapes** (Parts tab): figures and miniatures, game pieces and tokens, dolls, kits, toys, holders. A recipe
+  of shapes (spheres, ellipsoids, rounded boxes and cylinders, cones, tapered capsules for limbs, tori, turned profiles,
+  extruded outlines, text, and groups of them) added, cut or intersected in order, with smooth blends, mirrored copies
+  and repeats; each named part prints as its own piece. xe-fab makes it into a smooth, closed mesh (never a gap, thin
+  parts included) and simplifies it (flat and gently curved areas lose most of their triangles, within about 0.03 mm).
+  The view shows a draft at once and then the chosen detail (draft, normal or fine: how small a detail survives);
+  exports wait for it. The assistant writes the recipe; the panel lists its shapes and shows it as JSON to edit.
+  Projects made this way save as .xefab files too.
 - **Design** tab: the board's size, ports (switch each opening on or off, move or resize it) and mounting holes; the
   case's walls, gaps, standoffs and headroom; the lid (push-fit lip, or four M3 screws into corner posts); vents (lid,
   sides or both, as slots, honeycomb, round holes or diamonds); mounting ears; pockets for stick-on feet; extra
@@ -98,11 +106,18 @@ a zip): export the assembly as one file from CAD.
 ## The assistant
 
 xe-fab talks to [xe-agent](https://github.com/acidtumbleweed/xe-agent) through its local API (`src/XeAgent.php`, copied
-from xe-agent's client). It announces four tasks, whose effort and agents are chosen in xe-agent's window: `design`
-(writes or changes a case), `ideas`, `edit` (changes a model made elsewhere, and answers questions about printing and
-ordering it) and `review` (checks its work against renders; needs an agent that sees pictures). xe-agent asks you to
+from xe-agent's client). It announces five tasks, whose effort and agents are chosen in xe-agent's window: `design`
+(writes or changes a case), `build` (makes figures, game pieces and kit parts from shapes), `ideas`, `edit` (changes a
+model made elsewhere, and answers questions about printing and ordering it) and `review` (checks its work against
+renders; needs an agent that sees pictures). xe-agent asks you to
 allow xe-fab the first time (and again if the tasks change), keeps the budgets, and may ask you to approve costly
 requests.
+
+For something made from shapes, the assistant gets the recipe, what xe-fab changed in it or noticed, each part's size as
+made, and the views and sections. It's told how to print figures and kits: scales and base sizes, least thicknesses for
+FDM and resin, overhangs and where to split a figure, gaps for pegs, sockets, ball joints and snap fits, magnets. It
+makes originals, not copies of characters or kits from films, games or companies. It won't make weapons or replicas of
+them; a figure or a model vehicle may carry one only moulded on, simplified, non-working and clearly miniature.
 
 For a model, the assistant gets each part's bounds and its biggest flat surfaces (exactly where they lie), the views
 and sections, and the hardware it's likely to need (tripod nuts and inserts, M2-M4 screws, nuts and inserts, magnets,

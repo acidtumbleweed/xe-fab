@@ -60,12 +60,12 @@ export class Viewer {
   }
 
   // name → {positions, normals?, color: [r, g, b, a]}. Normals are made per face when not given.
-  set(name, positions, color, offset = [0, 0, 0]) {
+  set(name, positions, color, offset = [0, 0, 0], given = null) {
     const gl = this.gl;
     const old = this.meshes.get(name);
     if (old) { gl.deleteBuffer(old.pos); gl.deleteBuffer(old.nrm); }
     if (!positions || !positions.length) { this.meshes.delete(name); this.draw(); return; }
-    const normals = faceNormals(positions);
+    const normals = given && given.length === positions.length ? given : faceNormals(positions);
     const pos = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, pos);
     gl.bufferData(gl.ARRAY_BUFFER, positions, gl.STATIC_DRAW);
@@ -317,3 +317,35 @@ function multiply(a, b) {
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const norm = (a) => { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+
+// Normals for smooth shading: each corner gets the mean of the faces round its point (weighted by angle) that bend less
+// than `crease` degrees from its own face, so curved surfaces look smooth and sharp edges stay sharp.
+export function smoothNormals(p, crease = 40) {
+  const face = faceNormals(p), n = p.length / 9, cos = Math.cos((crease * Math.PI) / 180);
+  const at = new Map();
+  const key = (i) => p[i] + ',' + p[i + 1] + ',' + p[i + 2];
+  const weight = new Float32Array(n * 3);
+  for (let t = 0; t < n; t++) for (let k = 0; k < 3; k++) {
+    const i = t * 9 + k * 3, j = t * 9 + ((k + 1) % 3) * 3, l = t * 9 + ((k + 2) % 3) * 3;
+    const ux = p[j] - p[i], uy = p[j + 1] - p[i + 1], uz = p[j + 2] - p[i + 2], vx = p[l] - p[i], vy = p[l + 1] - p[i + 1], vz = p[l + 2] - p[i + 2];
+    const d = Math.hypot(ux, uy, uz) * Math.hypot(vx, vy, vz);
+    weight[t * 3 + k] = d > 0 ? Math.acos(Math.max(-1, Math.min(1, (ux * vx + uy * vy + uz * vz) / d))) : 0;
+    const kk = key(i);
+    let list = at.get(kk);
+    if (!list) at.set(kk, (list = []));
+    list.push(t * 3 + k);
+  }
+  const out = new Float32Array(p.length);
+  for (const list of at.values()) for (const c of list) {
+    const t = (c / 3) | 0, fx = face[t * 9], fy = face[t * 9 + 1], fz = face[t * 9 + 2];
+    let x = 0, y = 0, z = 0;
+    for (const o of list) {
+      const u = (o / 3) | 0, gx = face[u * 9], gy = face[u * 9 + 1], gz = face[u * 9 + 2];
+      if (fx * gx + fy * gy + fz * gz < cos) continue;
+      x += gx * weight[o]; y += gy * weight[o]; z += gz * weight[o];
+    }
+    const l = Math.hypot(x, y, z) || 1;
+    out[c * 3] = x / l; out[c * 3 + 1] = y / l; out[c * 3 + 2] = z / l;
+  }
+  return out;
+}

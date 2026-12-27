@@ -37,6 +37,28 @@ if (($once = getenv('FAKE_AGENT_EMPTY_ONCE')) && !file_exists($once) && $path ==
   touch($once);
   echo json_encode(['text' => '', 'stop' => 'max_tokens', 'effort' => 'high', 'cost_usd' => 0.32, 'usage' => []]); return;
 }
+if ($body['task'] === 'build') {
+  // A little original robot in three parts: a body with a socket, a head on a peg, and an arm on a ball.
+  $reply("A friendly little robot in three pieces: the body with a 4.4 mm socket, the head on a 4 mm peg and one arm on a 6 mm ball. Check the fit on your printer.\n```json\n" . json_encode(['build' => ['format' => 1, 'detail' => 'draft', 'parts' => [
+    ['name' => 'Body', 'color' => '#5a9bdc', 'shapes' => [
+      ['name' => 'Torso', 'shape' => 'box', 'size' => [22, 16, 24], 'round' => 4, 'at' => [0, 0, 16]],
+      ['name' => 'Feet', 'shape' => 'box', 'size' => [8, 12, 5], 'round' => 1.5, 'at' => [6, 1, 2.5], 'mirror' => 'x', 'blend' => 1.5],
+      ['name' => 'Neck socket', 'shape' => 'cylinder', 'r' => 2.2, 'h' => 6, 'at' => [0, 0, 26], 'op' => 'cut'],
+      ['name' => 'Arm socket', 'shape' => 'sphere', 'r' => 3.15, 'at' => [11, 0, 20], 'op' => 'cut'],
+      ['name' => 'Panel', 'shape' => 'text', 'text' => 'R1', 'size' => 5, 'depth' => 1.2, 'at' => [0, -8, 16], 'turn' => [90, 0, 0], 'op' => 'cut'],
+    ]],
+    ['name' => 'Head', 'color' => '#e8964a', 'shapes' => [
+      ['name' => 'Dome', 'shape' => 'lathe', 'profile' => [[0, 0], [9, 0], [9, 7], [6, 11], [0, 12]], 'at' => [30, 0, 4]],
+      ['name' => 'Eyes', 'shape' => 'sphere', 'r' => 1.6, 'at' => [33, -8.4, 11], 'mirror' => 'x', 'op' => 'cut'],
+      ['name' => 'Peg', 'shape' => 'cylinder', 'r' => 2, 'h' => 5, 'round' => 0.4, 'at' => [30, 0, 2.5]],
+    ]],
+    ['name' => 'Arm', 'color' => '#6cc070', 'shapes' => [
+      ['name' => 'Ball', 'shape' => 'sphere', 'r' => 3, 'at' => [-30, 0, 3]],
+      ['name' => 'Upper', 'shape' => 'capsule', 'from' => [-30, 0, 3], 'to' => [-30, 14, 3], 'r' => 2.2, 'r2' => 2.6, 'blend' => 1],
+    ]],
+  ]]]) . "\n```"); return;
+}
+if ($body['task'] === 'review' && str_contains($body['system'], 'made it from the recipe')) { $reply('GOOD'); return; }
 if ($body['task'] === 'edit') {
   // A model: first it asks to see sections, then it moves the stand-in camera case's tripod nut to the bottom.
   if (!str_contains($text, 'sections you asked for')) {

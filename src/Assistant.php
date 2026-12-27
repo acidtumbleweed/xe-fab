@@ -4,8 +4,9 @@ namespace XeFab;
 
 /**
  * The assistant: a project's conversation with xe-agent. It designs and changes cases (a complete design as one ```json
- * block, which the page checks with normalize() and applies), changes imported models (edits: shapes added to or cut
- * from a part, model-edits.js), suggests ideas, checks its own work against renders, and answers questions about
+ * block, which the page checks with normalize() and applies), makes parts from shapes (a build's recipe, sculpt.js:
+ * figures, game pieces, dolls, kit parts), changes imported models (edits: shapes added to or cut from a part,
+ * model-edits.js), suggests ideas, checks its own work against renders, and answers questions about
  * making and ordering parts. The person's pictures go with their messages; the page's own pictures of the project
  * (views, sections with rulers) go with each request without being kept.
  */
@@ -55,9 +56,14 @@ final class Assistant
     - Raspberry Pi 4/5 and anything with a regulator or radio run warm: vent them (lid and sides for a Pi 5).
     - Common parts: 3 mm LED hole 3.2, 5 mm LED 5.2; 6 x 6 mm tactile switch: a 3.5-4 mm hole over its actuator; 12 mm panel button 12.2; 0.96" OLED window about 25 x 14 (module 27 x 27); 1.3" OLED about 30 x 17; USB-C opening 9.5 x 3.5 plus the margin; DC barrel jack 8-9 mm round; M3 clearance 3.4; 3.5 mm audio 6.
     - A smaller case costs less (services charge by volume and size): add room only where it's for something.
-
-    Weapons: xe-fab makes cases, enclosures and other everyday parts, never weapons. Don't design, change, check or advise on printing (material, orientation, strength, ordering) anything that is or would become a firearm or any part or accessory of one (receivers, frames, barrels, magazines, suppressors, conversion devices, grips, stocks, rails, sights), an explosive device or its casing, ammunition or projectiles, weapon mounts for drones, robots or rockets, or a replica, prop, toy or model of any weapon, whatever it is called or said to be for, and even when it is asked for in harmless-looking pieces. Go by the shape: if a design or a model's parts look like one of these, say plainly what you see and decline, and make no design. A case, holster or display stand drawn around an outline the person gives, without the weapon itself, is fine; so are ordinary enclosures, tools, brackets and hobby electronics.
     TXT;
+
+    // Never weapons: the same words for every kind of project. Keep it whole.
+    private const WEAPONS = <<<'TXT'
+    Weapons: xe-fab makes cases, figures, game pieces, kits and other everyday parts, never weapons. Don't design, change, check or advise on printing (material, orientation, strength, ordering) anything that is or would become a firearm or any part or accessory of one (receivers, frames, barrels, magazines, suppressors, conversion devices, grips, stocks, rails, sights), an explosive device or its casing, ammunition or projectiles, weapon mounts for drones, robots or rockets, or a replica, prop, airsoft or gel-blaster part, toy or model of any weapon at any scale, whatever it is called or said to be for, and even when it is asked for in harmless-looking pieces. Go by the shape: if a design or a model's parts look like one of these, say plainly what you see and decline, and make nothing. A case, holster or display stand drawn around an outline the person gives, without the weapon itself, is fine; so are ordinary enclosures, tools, brackets and hobby electronics.
+    Figures and models: a figure, a robot or a model vehicle may hold or carry a weapon only when all three hold: it is the whole figure or vehicle (the weapon is moulded onto it and never a separate part, a kit piece or an accessory of its own); the weapon is a simplified solid shape that couldn't work and wouldn't help make or test a real one (no bores, working mechanisms or real dimensions); and it is clearly miniature, in proportion to the figure. Models or toys of modern military vehicles, ships or aircraft follow the same three rules for their weapons, engines, armour and electronics. Otherwise leave the weapon out (a hand can hold a banner, a tool or nothing) and say why.
+    TXT;
+
     // How the assistant changes a model, in the words it reads. Keep it in step with model-edits.js.
     public const EDITS = <<<'TXT'
     EDITS change an imported model: shapes added to or cut from one of its parts, and parts moved, in order, in the model file's own coordinates (millimetres; the axes as the file has them). The file stays as it came; the edits are applied every time and exports carry the result. Write the complete list as {"edits": [...]} (up to 60; every earlier edit you want to keep must be in it, in order).
@@ -95,7 +101,7 @@ final class Assistant
 
     private const SYSTEM_IDEAS = <<<'TXT'
 
-    Now the person wants ideas. Reply with one short sentence, then a ```json block with an array of 3 or 4 ideas, each {"title": at most five words, "pitch": one sentence a person would be excited by, "prompt": the full request you would need to design it, specific about the look, the marks, vents and openings and why}. Make them truly different directions (minimal and clean, playful, technical, nature-inspired, retro...), all feasible to print with xe-fab, all fitting what you know about the project and its pictures. No design block.
+    Now the person wants ideas. Reply with one short sentence, then a ```json block with an array of 3 or 4 ideas, each {"title": at most five words, "pitch": one sentence a person would be excited by, "prompt": the full request you would need to make it, specific about the look, the details and why}. Make them truly different directions (minimal and clean, playful, technical, nature-inspired, retro...), all original, all feasible to print with xe-fab, all fitting what you know about the project and its pictures. No design or build block.
     TXT;
 
     private const SYSTEM_REVIEW = <<<'TXT'
@@ -118,6 +124,45 @@ final class Assistant
     private const SYSTEM_REVIEW_MODEL = <<<'TXT'
 
     Now you are checking your own edits. The pictures show the model as xe-fab built it with the current edits (hidden parts left out): views from six sides and sections with rulers. Is every edit where it should be, is every moved part where it belongs (seated, not floating, not overlapping what it shouldn't), the right size, touching the part (no floating material, no cut into empty air), not breaking through a wall or into a cavity by accident, with enough material left around holes and nuts, and does the result do what was asked? If it is good, reply with only the word GOOD. Otherwise reply with one or two sentences on what you fixed, then the complete corrected list as one ```json block {"edits": [...], "parts": [...]}.
+    TXT;
+
+    // How the assistant makes a part from shapes, in the words it reads. Keep it in step with sculpt.js.
+    public const BUILD = <<<'TXT'
+    A BUILD is a recipe of shapes, made into a smooth, closed mesh by xe-fab: {"format": 1, "detail": "draft"|"normal"|"fine", "parts": [{"name", "color"?: "#rrggbb", "shapes": [shape, ...]}]}. Millimetres, z up; stand each part on z = 0 (it is placed on the grid anyway) and centre it on x = y = 0. Each part is printed as its own piece. Write the complete recipe as {"build": {...}} (every part you want to keep, with all its shapes).
+    - detail: how fine the exported mesh is (the view shows a draft first). normal suits most things; fine for miniatures under 40 mm with faces, text or thin details; the grid is the part's longest side / 140, 220 or 340, so details smaller than about two cells are lost.
+    - A shape: {"name", "shape", sizes, "at"?: [x, y, z] (its centre, default 0, 0, 0), "turn"?: [rx, ry, rz] (degrees about x, then y, then z, counter-clockwise looking down each axis), "op"?: "add" (default) | "cut" | "intersect", "blend"?: mm, "mirror"?: "x"|"y"|"z", "repeat"?: {...}}.
+    - Shapes are combined in order: add joins it to what the shapes before it in the same list made; cut takes it away from them; intersect keeps only where they overlap it. blend makes that join or cut smooth, filleted over about that many millimetres (0.5-3 for joints of a figure, 0 for crisp mechanical edges). Order matters: cuts cut only what's before them.
+    - mirror also makes a copy mirrored across the plane x = 0 (or y = 0, z = 0) of the list it's in: two arms, two legs, two eyes from one shape. repeat: {"count": n, "around": "z", "angle": 360} copies it n times round the axis through 0 (crenellations, petals, spokes, teeth); or {"count": [nx, ny, nz], "step": [dx, dy, dz]} a grid centred on its place (studs, rivets, scales).
+    - sphere {"r"}; ellipsoid {"size": [rx, ry, rz]} (radii); box {"size": [x, y, z], "round"?: edge radius}; cylinder {"r", "h", "round"?} (along z, centred: from -h/2 to h/2); cone {"r1" (bottom), "r2" (top, 0 for a point), "h"} (along z, centred); capsule {"from": [x, y, z], "to": [x, y, z], "r", "r2"?} (a limb, finger, horn, tail segment, tapered from r at from to r2 at to, round ends; from/to are points in the shape's own frame, so leave "at" out or use it to move the whole limb); torus {"R" (ring), "r" (tube)} (round z); lathe {"profile": [[r, z], ...]} (a turned outline, r ≥ 0, round z: pawns, vases, bottles, columns, domes, wheels; it's closed along the axis); extrude {"outline": [[x, y], ...], "h", "round"?} (any flat outline, not crossing itself, made h thick along z and centred: emblems, blades of grass, wings, ears, armour plates, bases; turn it to stand it up); text {"text", "size" (letter height), "stroke"?, "depth"} (single-stroke capital letters A-Z, digits and - + . , : / ! ? ' # ( ) = _ * < > % & @, along x, reading from -y, depth along z; cut it into a base or add it on); group {"shapes": [...]} (its own list, combined first, then moved, turned, mirrored, repeated and joined as one: a whole arm with its hand, a head with its face cut in, a hip joint with its peg).
+    - PARTS settings, beside it in the same block: {"build": {...}, "parts": [{"part", "hidden"?, "name"?, "color"?}]}, as for models; only for parts whose settings change.
+    TXT;
+
+    private const MAKING_BUILD = <<<'TXT'
+    Making it: ask what it will be printed with when it matters, and otherwise design for a filament (FDM) printer with a 0.4 mm nozzle, saying what changes for resin (SLA/MSLA, the usual for miniatures under 50 mm) or MJF nylon from a service.
+    - Sizes: tabletop miniatures are 28-32 mm to the eyes on a 25, 32 or 40 mm round base about 3-4 mm thick; chess pieces 40-95 mm tall with bases 60-75 % of the square; dice 16 mm; game tokens 20-30 mm. Dolls and action figures from 100 mm up; a big kit is several parts, each sized for the bed (FDM 220 x 220 x 250 is common).
+    - Least thickness: FDM 1.2 mm walls and 2 mm round pins (thinner pins snap), details 0.6 mm and up; resin 0.8 mm walls, 0.3 mm details, 1 mm pins (swords, spears and fingers break first: thicken or support them by the body). Engraved or raised text at least 4 mm tall on FDM (1 mm deep), 2 mm on resin.
+    - Overhangs past 45° need supports on FDM: arms up or out, chins, brims of hats. Choose poses and part splits that print well: split a figure at the waist, the neck or the shoulders so each piece stands on a flat face, or say it needs supports.
+    - Joints and fit (a kit, a doll, a posable figure, a lid): leave a gap all round between parts that slide together: 0.2-0.3 mm per side on FDM, 0.1-0.15 on resin or MJF. A peg and socket: the peg 0.4-0.6 mm smaller than the hole on FDM, chamfered or rounded at its tip, the hole 0.5 mm deeper than the peg; D-shaped or square pegs stop turning. A ball joint: a ball of 5-10 mm on a neck at least half its diameter thick, a socket with walls of 1.5 mm or more that wraps a little past the ball's middle (its opening about 85-90 % of the ball's diameter) and a slot or two so it can flex; on FDM print the ball and socket as separate parts. Snap fits: a 1 mm hook on an arm 1.5-2 mm thick and at least 8 mm long. Magnets: 6 x 2 mm magnet in a 6.2 mm hole 2.2 deep (the hole is a cut).
+    - Make each separate piece its own part (named: Head, Torso, Left arm, Sword hand...), touching parts within a part joined by overlapping them (shapes that only touch, or don't meet, make separate floating pieces). Hollow big parts only if asked (a shell 2 mm thick from an intersect of the outer shape with a cut of a smaller copy), and give hollows a hole to drain.
+    - A smaller part costs less (services charge by volume): solid is fine for minis; hollow or slim big ones.
+    TXT;
+
+    private const SYSTEM_BUILD = <<<'TXT'
+    You are the maker in xe-fab, an app for parts to have made. This project is made from shapes: figures and miniatures, game pieces and tokens, dolls, model kits, toys, ornaments, holders and anything else made from scratch, 3D printed at home or ordered from a print service. You write its recipe of shapes (below) and xe-fab makes it at once, a smooth, closed mesh ready to print. You sculpt like a character designer and an industrial designer at once: a clear silhouette and a strong idea, proportions that read from across the table, purposeful details, and everything sized to print and to fit together.
+
+    How you work:
+    - When you make or change it, say in two to five plain sentences what you made and why it works, and anything the person should check (a size you assumed, a part that needs supports), then end with exactly one ```json block {"build": {...}} (the complete recipe; "parts" settings beside it only if they change). Keep everything the person didn't ask to change. Write no json block when you only answer a question or ask one.
+    - The message gives the recipe now, what xe-fab changed in it or noticed when making it (fix those), each part's size and volume as made, and what the person said. With it come pictures xe-fab made of it now: views from six sides and sections through it with millimetre rulers. The person's own pictures may show a sketch, a style or a thing it has to fit.
+    - Build it up like a sculptor: big masses first (body, head, base) as capsules, ellipsoids and spheres, blended 1-3 mm so they flow; then secondary forms (limbs as tapered capsules, hands, feet, hair, clothes as blended ellipsoids or extrudes); then details (eyes, belts, buttons, rivets) small and few, sized above the printer's least detail. Mirror what's symmetric. Group the pieces of one limb or one feature so they move and turn together. Cut sockets, magnet holes and engraving last.
+    - Use a lathe for anything turned (pawns, rooks, bottles, columns, vases), extrudes for flat outlines (emblems, wings, leaves, blades of grass, armour plates), and the text shape for names and numbers.
+    - Make it an original: don't copy a character, a mech, a mini or a toy from a film, game or company, even in a different pose or colour; when asked for one, offer an original in the same spirit (its genre, mood and what people like about it) and say so.
+    - If something can't be made with shapes (fabric, fur strands, very fine filigree, moving mechanisms, an exact copy of a scanned object), say so plainly and make the closest version that prints well.
+    - Plain text: short paragraphs; a short list with "- " only when it really helps. No headings.
+    TXT;
+
+    private const SYSTEM_REVIEW_BUILD = <<<'TXT'
+
+    Now you are checking your own work. The pictures show the part as xe-fab made it from the recipe (hidden parts left out): views from six sides and sections with rulers. Judge it like an art director and a print technician: does it look like what was asked, from the front and in silhouette; are proportions, poses and details right and placed where they should be (eyes level, limbs attached, nothing floating, nothing cut by accident); does every separate piece sit or fit where it should; is it printable (thick enough, standing on a flat base or split sensibly, joints with their gaps)? If it is good, reply with only the word GOOD. Otherwise reply with one or two sentences on what you fixed, then the complete corrected recipe as one ```json block {"build": {...}}.
     TXT;
 
     // Room for an answer, thinking included (xe-agent thinks adaptively, and thinking counts): a hard request with
@@ -154,9 +199,10 @@ final class Assistant
             throw new \InvalidArgumentException('Four pictures at a time at most.');
         $agent = $status->Agent();
 
-        $case = $project['kind'] === 'case';
-        if ($mode === 'ideas' && !$case)
-            throw new \InvalidArgumentException('Ideas are for cases.');
+        $kind = self::KindOf($project);
+        $case = $kind === 'case';
+        if ($mode === 'ideas' && $kind === 'model')
+            throw new \InvalidArgumentException('Ideas are for cases and things made from shapes.');
         // The page's pictures of the project as it is now: sent with this request only.
         $views = [];
         foreach (array_slice(array_values((array)($ctx['views'] ?? [])), 0, 3) as $v)
@@ -179,15 +225,15 @@ final class Assistant
             $names = [];
             foreach ($images as $img)
                 $names[] = Chats::SaveImage($id, (string)$img);
-            $asked = $text !== '' ? $text : match ($mode) { 'ideas' => 'Give me some ideas for this case.', 'look' => 'Here are the sections you asked for.', default => 'Here is a picture.' };
+            $asked = $text !== '' ? $text : match ($mode) { 'ideas' => $case ? 'Give me some ideas for this case.' : 'Give me some ideas for this.', 'look' => 'Here are the sections you asked for.', default => 'Here is a picture.' };
             $mine = Chats::Add($id, ['role' => 'user', 'text' => $asked] + ($names ? ['images' => $names] : []) + ($mode === 'ideas' ? ['ideas' => true] : []) + ($mode === 'look' ? ['auto' => true] : []));
         }
 
-        $system = $case ? self::SYSTEM_DESIGN . self::FORMAT . PHP_EOL . PHP_EOL . self::MAKING . ($mode === 'ideas' ? self::SYSTEM_IDEAS : '') : self::SYSTEM_MODEL . PHP_EOL . PHP_EOL . self::EDITS . PHP_EOL . PHP_EOL . self::MAKING;
+        $system = self::System($kind) . ($mode === 'ideas' ? self::SYSTEM_IDEAS : '');
         $turns = self::Turns($id, self::Context($project, $ctx), $views);
         try
         {
-            $r = $agent->Ask($case ? ($mode === 'ideas' ? 'ideas' : 'design') : 'edit', $turns, [
+            $r = $agent->Ask($mode === 'ideas' ? 'ideas' : ['case' => 'design', 'build' => 'build', 'model' => 'edit'][$kind], $turns, [
                 'system' => $system,
                 'cache' => true,
                 'max_tokens' => $mode === 'ideas' ? self::ROOM_IDEAS : self::ROOM,
@@ -195,6 +241,7 @@ final class Assistant
                     $mode === 'ideas' => 'Suggest ideas for "' . $project['name'] . '".',
                     $mode === 'look' => 'Continue with "' . $project['name'] . '" after looking at sections of it.',
                     $case => 'Design: ' . substr($asked, 0, 140),
+                    $kind === 'build' => 'Make: ' . substr($asked, 0, 140),
                     default => 'Model: ' . substr($asked, 0, 140),
                 },
             ]);
@@ -203,7 +250,7 @@ final class Assistant
         {
             return [$mine, Chats::Add($id, ['role' => 'assistant', 'text' => self::Failure($e), 'error' => true] + (self::Retryable($e) ? ['retry' => true] : []))];
         }
-        return [$mine, Chats::Add($id, self::Reply($r, $case, $mode))];
+        return [$mine, Chats::Add($id, self::Reply($r, $kind, $mode))];
     }
 
     /**
@@ -213,7 +260,8 @@ final class Assistant
     public static function Review(AgentStatus $status, string $id, array $renders, array $ctx): array
     {
         $project = Projects::Get($id);
-        $case = $project['kind'] === 'case';
+        $kind = self::KindOf($project);
+        $case = $kind === 'case';
         $renders = array_slice(array_values(array_filter($renders, 'is_string')), 0, 3);
         if ($renders === [])
             throw new \InvalidArgumentException('Nothing to check: no pictures came.');
@@ -226,19 +274,17 @@ final class Assistant
             $content[] = ['type' => 'image', 'media_type' => $type, 'data' => base64_encode($bytes)];
         }
         $content[] = ['type' => 'text', 'text' => self::Context($project, $ctx) . PHP_EOL . PHP_EOL . '--- check ---' . PHP_EOL
-            . ($case ? 'The picture shows the current design above, as xe-fab built it.' : 'The pictures show the model with the current edits, as xe-fab built it.') . ' Check it against what I asked, as described.'];
+            . match ($kind) { 'case' => 'The picture shows the current design above, as xe-fab built it.', 'build' => 'The pictures show the part as xe-fab made it from the recipe above.', default => 'The pictures show the model with the current edits, as xe-fab built it.' } . ' Check it against what I asked, as described.'];
         $turns = self::Turns($id, null);
         $turns[] = ['role' => 'user', 'content' => $content];
         $turns = self::Alternate($turns);
         try
         {
             $r = $agent->Ask('review', $turns, [
-                'system' => $case
-                    ? self::SYSTEM_DESIGN . self::FORMAT . PHP_EOL . PHP_EOL . self::MAKING . self::SYSTEM_REVIEW
-                    : self::SYSTEM_MODEL . PHP_EOL . PHP_EOL . self::EDITS . PHP_EOL . PHP_EOL . self::MAKING . self::SYSTEM_REVIEW_MODEL,
+                'system' => self::System($kind) . ['case' => self::SYSTEM_REVIEW, 'build' => self::SYSTEM_REVIEW_BUILD, 'model' => self::SYSTEM_REVIEW_MODEL][$kind],
                 'cache' => true,
                 'max_tokens' => self::ROOM,
-                'summary' => 'Check ' . ($case ? 'the design' : 'the edits') . ' it made for "' . $project['name'] . '" against renders.',
+                'summary' => 'Check ' . ['case' => 'the design', 'build' => 'the part', 'model' => 'the edits'][$kind] . ' it made for "' . $project['name'] . '" against renders.',
             ]);
         }
         catch (\Throwable $e)
@@ -248,9 +294,24 @@ final class Assistant
         $text = trim((string)$r['text']);
         if (preg_match('/^\W*GOOD\W*$/i', $text))
             return Chats::Add($id, ['role' => 'assistant', 'text' => 'Checked the renders: it looks right.', 'review' => true, 'good' => true, 'cost' => $r['cost_usd'] ?? null]);
-        $msg = self::Reply($r, $case, 'chat');
+        $msg = self::Reply($r, $kind, 'chat');
         unset($msg['retry']); // a check that came back empty is simply skipped
         return Chats::Add($id, $msg + ['review' => true]);
+    }
+
+    // The system prompt for a kind of project (without the mode's own ending).
+    private static function System(string $kind): string
+    {
+        return match ($kind) {
+            'case' => self::SYSTEM_DESIGN . self::FORMAT . PHP_EOL . PHP_EOL . self::MAKING . PHP_EOL . PHP_EOL . self::WEAPONS,
+            'build' => self::SYSTEM_BUILD . PHP_EOL . PHP_EOL . self::BUILD . PHP_EOL . PHP_EOL . self::MAKING_BUILD . PHP_EOL . PHP_EOL . self::WEAPONS,
+            default => self::SYSTEM_MODEL . PHP_EOL . PHP_EOL . self::EDITS . PHP_EOL . PHP_EOL . self::MAKING . PHP_EOL . PHP_EOL . self::WEAPONS,
+        };
+    }
+
+    private static function KindOf(array $project): string
+    {
+        return in_array($project['kind'] ?? '', ['case', 'build'], true) ? $project['kind'] : 'model';
     }
 
     // ---- The conversation as xe-agent gets it -------------------------------------------------------------------------
@@ -283,6 +344,28 @@ final class Assistant
                     continue;
                 $ports = implode('; ', array_map(fn($p) => is_array($p) ? ($p['name'] ?? '') . ' ' . ($p['edge'] ?? '') . ' at ' . ($p['at'] ?? '') . ' ' . ($p['width'] ?? '') . 'x' . ($p['height'] ?? '') : '', array_slice((array)($b['ports'] ?? []), 0, 12)));
                 $out[] = sprintf('- %s: %s, %s x %s mm, %d holes, tallest %s mm. Ports: %s', $b['key'] ?? '', $b['name'] ?? '', $b['width'] ?? '', $b['depth'] ?? '', count((array)($b['holes'] ?? [])), $b['tall'] ?? '', $ports ?: 'none');
+            }
+        }
+        elseif ($project['kind'] === 'build')
+        {
+            $n = fn($v) => is_numeric($v) ? (string)round((float)$v, 2) : '?';
+            $xyz = fn($a) => '(' . implode(', ', array_map($n, array_slice(array_pad((array)$a, 3, 0), 0, 3))) . ')';
+            $out[] = '';
+            $out[] = '--- current recipe ---';
+            $out[] = substr(json_encode($ctx['design'] ?? $project['design'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), 0, 60000);
+            $problems = array_slice(array_filter(array_map('strval', (array)($ctx['problems'] ?? []))), 0, 40);
+            $out[] = '';
+            $out[] = '--- what the app changed or noticed ---';
+            $out[] = $problems ? implode(PHP_EOL, array_map(fn($p) => '- ' . substr($p, 0, 300), $problems)) : 'Nothing.';
+            $out[] = '';
+            $out[] = '--- parts as made --- (in the recipe\'s coordinates, millimetres)';
+            foreach (array_slice(array_values((array)($ctx['parts'] ?? [])), 0, 60) as $i => $p)
+                if (is_array($p))
+                    $out[] = sprintf('- part %d "%s": from %s to %s, size %s, %s cm3%s', $i, substr((string)($p['name'] ?? ''), 0, 120), $xyz($p['min'] ?? []), $xyz($p['max'] ?? []), implode(' x ', array_map($n, array_slice((array)($p['size'] ?? []), 0, 3))), round((float)($p['volume'] ?? 0) / 1000, 2), empty($p['hidden']) ? '' : ' (hidden)');
+            if (!empty($ctx['views']))
+            {
+                $out[] = '';
+                $out[] = '--- pictures --- The first pictures in this message are xe-fab\'s: views of it now from six sides, then sections through it (filled = material, rulers in mm).';
             }
         }
         else
@@ -363,6 +446,8 @@ final class Assistant
             $text = (string)($m['text'] ?? '');
             if ($role === 'assistant' && isset($m['design']))
                 $text .= PHP_EOL . PHP_EOL . '(The design I wrote then was applied.)';
+            if ($role === 'assistant' && isset($m['build']))
+                $text .= PHP_EOL . PHP_EOL . '(The recipe I wrote then was made.)';
             if ($role === 'assistant' && (isset($m['edits']) || isset($m['parts'])))
                 $text .= PHP_EOL . PHP_EOL . '(The changes I wrote then were applied.)';
             if ($role === 'assistant' && !empty($m['sections']))
@@ -411,16 +496,20 @@ final class Assistant
 
     // ---- Replies --------------------------------------------------------------------------------------------------------
 
-    // xe-agent's answer → a message: the prose, and the design or ideas from its json block.
-    public static function Reply(array $r, bool $case, string $mode): array
+    // xe-agent's answer → a message: the prose, and the design, recipe, edits or ideas from its json block. $kind: case,
+    // build or model (true = case, false = model).
+    public static function Reply(array $r, bool|string $kind, string $mode): array
     {
+        $kind = $kind === true ? 'case' : ($kind === false ? 'model' : $kind);
+        $case = $kind === 'case';
+        $build = $kind === 'build';
         $text = (string)($r['text'] ?? '');
         $msg = ['role' => 'assistant', 'cost' => $r['cost_usd'] ?? null, 'stop' => $r['stop'] ?? 'end'];
         if (($r['stop'] ?? '') === 'refusal')
             return $msg + ['text' => 'The assistant declined that request.', 'error' => true];
         $json = null;
         $block = false;
-        $model = !$case;
+        $model = $kind === 'model';
         if (preg_match_all('/```(?:json)?[ \t]*\r?\n(.*?)```/s', $text, $m))
         {
             $block = true;
@@ -431,7 +520,7 @@ final class Assistant
         {
             // Cut short inside the block.
             $text = trim(preg_replace('/```(?:json)?[ \t]*\r?\n.*$/s', '', $text));
-            $msg['note'] = 'The reply was cut short before ' . ($case ? 'the design' : 'the edits') . ' were finished: ask again, perhaps for a simpler change.';
+            $msg['note'] = 'The reply was cut short before ' . ['case' => 'the design', 'build' => 'the recipe', 'model' => 'the edits'][$kind] . ' was finished: ask again, perhaps for a simpler change.';
         }
         if ($mode === 'ideas' && is_array($json) && array_is_list($json))
         {
@@ -442,10 +531,15 @@ final class Assistant
             if ($ideas)
                 $msg['ideas'] = $ideas;
         }
-        elseif ($model && is_array($json) && !array_is_list($json) && (isset($json['edits']) || isset($json['sections']) || isset($json['parts'])))
+        elseif (!$case && is_array($json) && !array_is_list($json) && (isset($json['edits']) || isset($json['sections']) || isset($json['parts']) || isset($json['build'])))
         {
-            if (isset($json['edits']) && is_array($json['edits']) && array_is_list($json['edits']))
+            // A build's recipe written bare ({"format", "parts": [{"shapes"...}]}) is taken as {"build": ...}.
+            if ($build && !isset($json['build']) && is_array($json['parts'] ?? null) && isset($json['parts'][0]['shapes']))
+                $json = ['build' => $json];
+            if ($model && isset($json['edits']) && is_array($json['edits']) && array_is_list($json['edits']))
                 $msg['edits'] = array_slice($json['edits'], 0, 60);
+            if ($build && isset($json['build']) && is_array($json['build']) && !array_is_list($json['build']) && strlen((string)json_encode($json['build'])) <= Projects::MAX_DESIGN)
+                $msg['build'] = $json['build'];
             // Settings of parts: shown or hidden (hidden ones stay out of exports and quotes), name, colour.
             $parts = [];
             foreach (array_slice((array)($json['parts'] ?? []), 0, 200) as $x)
@@ -470,14 +564,14 @@ final class Assistant
                     $sections[] = ['axis' => $x['axis'], 'at' => round((float)$x['at'], 3)];
             if ($sections)
                 $msg['sections'] = $sections;
-            if (!isset($msg['edits']) && !$sections && !$parts)
-                $msg['note'] = 'The reply\'s json block had no edits, parts or sections xe-fab could use, so nothing changed.';
+            if (!isset($msg['edits']) && !isset($msg['build']) && !$sections && !$parts)
+                $msg['note'] = 'The reply\'s json block had no ' . ($build ? 'recipe' : 'edits') . ', parts or sections xe-fab could use, so nothing changed.';
         }
         elseif ($case && is_array($json) && !array_is_list($json) && $json !== [])
             $msg['design'] = $json;
         elseif ($block)
-            $msg['note'] = $model ? 'The edits in the reply weren\'t valid JSON, so nothing changed.' : 'The design in the reply wasn\'t valid JSON, so nothing changed.';
-        $useful = isset($msg['design']) || isset($msg['edits']) || isset($msg['parts']) || isset($msg['sections']) || isset($msg['ideas']);
+            $msg['note'] = 'The ' . ['case' => 'design', 'build' => 'recipe', 'model' => 'edits'][$kind] . ' in the reply ' . ($model ? 'weren\'t' : 'wasn\'t') . ' valid JSON, so nothing changed.';
+        $useful = isset($msg['design']) || isset($msg['build']) || isset($msg['edits']) || isset($msg['parts']) || isset($msg['sections']) || isset($msg['ideas']);
         if ($text === '' && !$useful)
         {
             // Nothing to show: kept as an error (left out of later requests), with a way to ask again.
@@ -488,7 +582,7 @@ final class Assistant
         }
         if (($r['stop'] ?? '') === 'max_tokens' && !isset($msg['note']))
             $msg['note'] = 'The answer was cut short: ask it to go on, or to do less at once.';
-        $msg['text'] = $text !== '' ? $text : (isset($msg['design']) ? 'Here is the design.' : (isset($msg['edits']) || isset($msg['parts']) ? 'Here are the changes.' : (isset($msg['sections']) ? 'Let me look at sections first.' : 'Here are some ideas.')));
+        $msg['text'] = $text !== '' ? $text : (isset($msg['design']) ? 'Here is the design.' : (isset($msg['build']) ? 'Here it is.' : (isset($msg['edits']) || isset($msg['parts']) ? 'Here are the changes.' : (isset($msg['sections']) ? 'Let me look at sections first.' : 'Here are some ideas.'))));
         return $msg;
     }
 

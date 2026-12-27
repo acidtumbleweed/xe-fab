@@ -66,7 +66,7 @@ p { margin: 0 0 8px; }
 .save-state { font-size: 12px; }
 .save-state[data-kind="error"] { color: var(--danger); }
 body:not(.has-project) #export-xefab, body:not(.has-project) #export-stl, body:not(.has-project) #export-3mf { display: none; }
-body.is-model #export-xefab { display: none; }
+body.is-model:not(.is-build) #export-xefab { display: none; }
 
 /* ---- Workspace */
 .workspace { display: grid; grid-template-columns: 240px 1fr 400px; height: calc(100% - var(--toolbar)); }
@@ -216,5 +216,8 @@ details.group summary { cursor: pointer; color: var(--muted); margin-bottom: 8px
 .edit-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .edit .badge { font-size: 11px; }
 .edits textarea { width: 100%; resize: vertical; }
+.recipe-part { background: var(--raised); border: 1px solid var(--border); border-radius: var(--radius); padding: 6px 8px; }
+.recipe-shapes { margin: 4px 0 0; padding-left: 18px; display: grid; gap: 2px; }
+body.is-build .edits:not(.recipe), body:not(.is-build) .recipe { display: none; }
 .edits .spinner { display: inline-block; vertical-align: -2px; }
 .mono { font-family: var(--mono); }

@@ -21,9 +21,10 @@ final class AgentStatus
     {
         return [
             ['name' => 'design', 'label' => 'Design or change a case from a description and pictures', 'description' => 'Writes the whole case design (JSON checked by xe-fab) in a conversation about the project.', 'effort' => 'high'],
-            ['name' => 'ideas', 'label' => 'Suggest ideas for a case', 'description' => 'A few different directions for a project, each one a starting point the person can pick.', 'effort' => 'medium'],
+            ['name' => 'build', 'label' => 'Make figures, game pieces and kit parts from shapes', 'description' => 'Writes the recipe of shapes (JSON checked and made by xe-fab) for things made from scratch: figures, miniatures, dolls, game pieces, model kits, holders.', 'effort' => 'high'],
+            ['name' => 'ideas', 'label' => 'Suggest ideas for a project', 'description' => 'A few different directions for a project, each one a starting point the person can pick.', 'effort' => 'medium'],
             ['name' => 'edit', 'label' => 'Change a model made elsewhere', 'description' => 'Adds to and cuts from an imported part (fill a pocket, move a mount, add a boss, engrave), placed from views, sections and its measurements, and answers questions about printing and ordering it.', 'effort' => 'high'],
-            ['name' => 'review', 'label' => 'Check its work against pictures of it', 'description' => 'Looks at renders of the case it designed, or the model it changed, and corrects what doesn\'t match.', 'effort' => 'medium', 'needs' => ['vision']],
+            ['name' => 'review', 'label' => 'Check its work against pictures of it', 'description' => 'Looks at renders of the case it designed, the part it made or the model it changed, and corrects what doesn\'t match.', 'effort' => 'medium', 'needs' => ['vision']],
         ];
     }
 
@@ -40,7 +41,7 @@ final class AgentStatus
         $this->status = null;
         try
         {
-            $this->ai = XeAgent::Connect(self::APP_ID, 'xe-fab', self::Tasks(), self::KeyFile(), 'Designs cases for Arduino, ESP32 and Raspberry Pi projects, and changes 3D models made elsewhere, to be printed or ordered.');
+            $this->ai = XeAgent::Connect(self::APP_ID, 'xe-fab', self::Tasks(), self::KeyFile(), 'Designs cases for Arduino, ESP32 and Raspberry Pi projects, makes figures, game pieces and kit parts from shapes, and changes 3D models made elsewhere, to be printed or ordered.');
             $this->status = $this->ai?->Status();
         }
         catch (\Throwable)

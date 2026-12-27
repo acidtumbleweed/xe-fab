@@ -127,11 +127,14 @@ export function assistantPanel(root, host) {
     label.textContent = status.label;
     connect.hidden = status.state === 'on';
     check.hidden = !status.vision;
-    const case_ = host.project()?.kind === 'case';
-    ideas.hidden = !case_;
-    input.placeholder = case_
+    const kind = host.project()?.kind;
+    ideas.hidden = kind !== 'case' && kind !== 'build';
+    ideas.title = kind === 'build' ? 'A few different directions for it' : 'A few different directions for this case';
+    input.placeholder = kind === 'case'
       ? 'Describe what you are building, or what to change. Add pictures of the device, a sketch or a case you like.'
-      : 'Say what to change (move a mount, fill a hole, add a boss, engrave a name) or ask about printing it. Pictures help.';
+      : kind === 'build'
+        ? 'Describe what to make or what to change: the character, the pose, the style, the size, how it prints. Sketches help.'
+        : 'Say what to change (move a mount, fill a hole, add a boss, engrave a name) or ask about printing it. Pictures help.';
     for (const b of [sendButton, ideas, addPicture]) b.disabled = busy || !projectId;
   }
 
@@ -196,6 +199,10 @@ export function assistantPanel(root, host) {
   function intro() {
     const kind = host.project()?.kind;
     const chips = (list) => el('div', { class: 'row wrap' }, ...list.map((t) => el('button', { type: 'button', class: 'button small suggestion', onclick: () => { input.value = t; input.focus(); } }, t)));
+    if (kind === 'build') return el('div', { class: 'msg hint muted small' },
+      el('p', {}, 'The assistant makes this from shapes: figures and miniatures, game pieces, dolls, kit parts with pegs and ball joints, holders, ornaments. Describe the character or the thing, its size and style, and how it will be printed; sketches help.'),
+      el('p', {}, 'It writes the recipe, the app makes a smooth mesh at once, and it can look at the result and fix it. Each separate piece is its own part. Or press Ideas for a few directions.'),
+      chips(['A 32 mm fantasy ranger miniature on a 25 mm base, cloak and bow on the back', 'A set of six chunky game tokens with numbers 1-6, 25 mm', 'An original little robot kit: body, head and arms on ball joints, for FDM']));
     if (kind === 'model') return el('div', { class: 'msg hint muted small' },
       el('p', {}, 'The assistant can change this model: fill a hole or a pocket, move a mount, add a boss, a foot or a rib, cut a slot, engrave a name. It sees the model from every side and in sections with rulers, and measures before it cuts. It can also answer questions about printing and ordering it.'),
       el('p', {}, 'Changes show in the Parts tab, where each one can be switched off or removed; the file itself stays as it came.'),
@@ -210,11 +217,14 @@ export function assistantPanel(root, host) {
       ]));
   }
 
-  // What a message changes, if anything: {design} or {edits}.
-  const changeOf = (m) => (m.design ? { design: m.design } : m.edits || m.parts ? { ...(m.edits ? { edits: m.edits } : {}), ...(m.parts ? { parts: m.parts } : {}) } : null);
+  // What a message changes, if anything: {design}, {build, parts?} or {edits?, parts?}.
+  const changeOf = (m) => (m.design ? { design: m.design }
+    : m.build ? { build: m.build, ...(m.parts ? { parts: m.parts } : {}) }
+      : m.edits || m.parts ? { ...(m.edits ? { edits: m.edits } : {}), ...(m.parts ? { parts: m.parts } : {}) } : null);
   const badge = (m) => {
     if (m.review) return 'Corrected';
     if (m.design) return 'Design';
+    if (m.build) return `${m.build.parts?.length || 0} ${m.build.parts?.length === 1 ? 'part' : 'parts'} made`;
     const bits = [];
     if (m.edits) bits.push(`${m.edits.length} ${m.edits.length === 1 ? 'edit' : 'edits'}`);
     const hid = (m.parts || []).filter((p) => p.hidden === true).length, shown = (m.parts || []).filter((p) => p.hidden === false).length;
@@ -240,7 +250,7 @@ export function assistantPanel(root, host) {
           ? el('button', { type: 'button', class: 'button small', disabled: busy, onclick: async () => { await host.apply(undo.get(m.id)); undone.add(m.id); draw(); } }, 'Undo')
           : el('button', { type: 'button', class: 'button small', disabled: busy, onclick: async () => { await host.apply(change); undone.delete(m.id); draw(); } }, 'Apply again'));
       } else {
-        row.append(el('button', { type: 'button', class: 'button small', disabled: busy, title: m.design ? 'Use this design again' : 'Make these changes again', onclick: async () => { undo.set(m.id, host.state()); await host.apply(change); draw(); } }, m.design ? 'Use this design' : 'Use these changes'));
+        row.append(el('button', { type: 'button', class: 'button small', disabled: busy, title: m.design ? 'Use this design again' : m.build ? 'Make this again' : 'Make these changes again', onclick: async () => { undo.set(m.id, host.state()); await host.apply(change); draw(); } }, m.design ? 'Use this design' : m.build ? 'Use this' : 'Use these changes'));
       }
       if (m.problems?.length) row.append(el('span', { class: 'muted small', title: m.problems.join('\n') }, `${m.problems.length} adjusted`));
       box.append(row);
@@ -282,7 +292,7 @@ export function assistantPanel(root, host) {
     // The failed answer goes; the person's message stays and is asked again.
     if (mode === 'again') messages = messages.filter((m, i) => !(m.error && i === messages.length - 1));
     // Shown at once; replaced by the saved message when the answer comes.
-    else messages.push({ id: 'pending', role: 'user', auto: mode === 'look', text: text || (mode === 'ideas' ? 'Give me some ideas for this case.' : mode === 'look' ? 'Here are the sections you asked for.' : ''), pending: sent.slice() });
+    else messages.push({ id: 'pending', role: 'user', auto: mode === 'look', text: text || (mode === 'ideas' ? (host.project()?.kind === 'case' ? 'Give me some ideas for this case.' : 'Give me some ideas for this.') : mode === 'look' ? 'Here are the sections you asked for.' : ''), pending: sent.slice() });
     if (own) { input.value = ''; pictures = []; drawTray(); }
     setBusy(true, mode === 'ideas' ? 'Thinking of ideas…' : mode === 'look' ? 'Looking at the sections…' : 'Thinking… (xe-agent may ask you to approve it first)');
     try {
@@ -307,7 +317,7 @@ export function assistantPanel(root, host) {
     const change = changeOf(reply);
     if (change) {
       undo.set(reply.id, host.state());
-      setBusy(true, reply.edits ? 'Making the changes…' : 'Building it…');
+      setBusy(true, reply.edits ? 'Making the changes…' : reply.build ? 'Making it…' : 'Building it…');
       reply.problems = await host.apply(change);
       draw();
     }

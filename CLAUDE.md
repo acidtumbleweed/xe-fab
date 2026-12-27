@@ -1,6 +1,6 @@
 # xe-fab: notes for Claude
 
-A phpxe-desktop app for parts to have made (it designs cases for boards; models made elsewhere are viewed, changed, exported and tracked) (README.md has the map). PHP 8.2+, phpxe templates (pages/, components/ →
+A phpxe-desktop app for parts to have made (it designs cases for boards, makes figures, game pieces and kit parts from shapes; models made elsewhere are viewed, changed, exported and tracked) (README.md has the map). PHP 8.2+, phpxe templates (pages/, components/ →
 build/ by `composer build`), plain ES modules in public/js (no build step, no packages), one JSON file per project.
 
 - **Design** = plain JSON (`design.js`, format 2): `{format, board: {key, name, width, depth, thickness, tall, holes[],
@@ -50,6 +50,19 @@ build/ by `composer build`), plain ES modules in public/js (no build step, no pa
   (edited) → shown (+ model.offset); exports use raw. Kept as the project's `edits` (cleared with a new file).
   `edits-panel.js` lists them under the parts. `flats()` and `section()` feed the assistant; `pictures.js` draws
   sections with rulers and sheets of views.
+- **Builds** (kind "build", `sculpt.js`; the recipe is kept as the project's `design`): {format 1, detail draft|normal|
+  fine, parts: [{name, color?, shapes: [node]}]}, a node = {shape (sphere ellipsoid box cylinder cone capsule torus lathe
+  extrude text group), sizes, at?, turn? [rx, ry, rz], op add|cut|intersect, blend?, mirror?, repeat?}. `normalizeBuild`
+  is the checker (problems said); `makeBuild` folds signed distances (bounds, never more than the truth: box culling and
+  block skipping rely on it; smooth min for blends), meshes by marching tetrahedra (`surface`: Kuhn split, so always
+  closed, thin sheets too; surface nets weren't) and `simplify`s (quadric edge collapse, link check, ≤ 26 triangles round
+  a point, flip check). Cell = longest part side / `DETAIL`; the page makes a draft, then the recipe's detail, in
+  `sculpt-worker.js` (`makeBuildAsync` stops a stale run). main.js shows a build as a model (`model.format` 'build',
+  `isParts`), smooth normals (`viewer.smoothNormals`); `recipe-panel.js` lists it; .xefab files carry {kind: build, build,
+  parts}. Assistant: task `build`, `SYSTEM_BUILD` + `BUILD` + `MAKING_BUILD`, replies {"build", "parts"?}.
+- **Weapons**: `Assistant::WEAPONS` goes into every system prompt (cases, builds, models). Keep it whole: no weapons,
+  parts, accessories or replicas; figures and model vehicles only with weapons moulded on, simplified, non-working and
+  clearly miniature.
 - **Server** (`src/App.php`, API list at its top): projects (`Projects.php`, temp file + rename, ids 16 hex), model
   files in `models/`. Paths on disk only from dialogs answered in PHP (`Files::Save/Open`) or the install's openUrl
   (`/open?path=` → the page → POST /files/import), and only .xefab and the model kinds (`Files::MODELS`), checked by content. Data folder =
