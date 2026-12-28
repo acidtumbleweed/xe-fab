@@ -89,6 +89,7 @@ export function assistantPanel(root, host) {
   let looks = 0;
   const undo = new Map(); // message id → the design before it was applied
   const undone = new Set();
+  const unsent = new Map(); // project id → {text, pictures}: a message that couldn't go because the project was closed
 
   // ---- The parts of the tab ----
   const dot = el('span', { class: 'dot', 'aria-hidden': 'true' });
@@ -192,7 +193,10 @@ export function assistantPanel(root, host) {
     messages = task && task.id === projectId && task.mine ? [task.mine] : [];
     undo.clear();
     undone.clear();
-    pictures = [];
+    const kept = unsent.get(projectId);
+    unsent.delete(projectId);
+    if (kept) input.value = kept.text;
+    pictures = kept ? kept.pictures : [];
     drawTray();
     drawStatus();
     draw();
@@ -335,7 +339,10 @@ export function assistantPanel(root, host) {
     try {
       if (!opened) {
         await ready;
-        if (id !== projectId) throw new Error('The project was closed before the assistant was asked: nothing was sent.');
+        if (id !== projectId) {
+          if (own) unsent.set(id, { text, pictures: sent });
+          throw new Error('That project was closed before the assistant was asked. Your message is kept in its Assistant tab.');
+        }
         setBusy(true, what, mine);
       }
       const body = { ...(await context(mode)), text, images: sent };
