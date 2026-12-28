@@ -24,7 +24,7 @@
 // Any node may have on: "Node/anchor": its at and turn count from an anchor of an asset (top level lists only).
 
 import { faceShape, loadFaces } from './library/face.js';
-import { grainOf, reliefOf, scaledRelief } from './library/relief.js';
+import { crispOf, grainOf, reliefOf, scaledRelief } from './library/relief.js';
 import { strands } from './library/surface.js';
 import { assetOf, checkSettings, fullSettings } from './library/index.js';
 import { textSegments, TEXT_CHARS } from './marks.js';
@@ -322,7 +322,7 @@ function seated(relief, list, g, m, inv) {
   const f = (x, y, z) => fold(list, x, y, z, Infinity) - g;
   return relief.map((r) => (r.kind !== 'folds' ? r : { ...r, paths: r.paths.map((p) => p.map(([x, y, z, w]) => {
     let q = apply(m, x, y, z);
-    for (let i = 0; i < 4; i++) { const d = gradient(f, ...q, 0.05, Infinity); if (!Number.isFinite(d) || Math.abs(d) < 0.03) break; const s = Math.max(-3, Math.min(3, d)); q = q.map((v, a) => v - s * G[a]); }
+    for (let i = 0; i < 6; i++) { const d = gradient(f, ...q, 0.05, Infinity); if (!Number.isFinite(d) || Math.abs(d) < 0.03) break; const s = Math.max(-8, Math.min(8, d)); q = q.map((v, a) => v - s * G[a]); }
     return [...apply(inv, ...q), w];
   })) }));
 }
@@ -620,7 +620,7 @@ export function cellFor(build, detail = build.detail) {
   const longest = Math.max(1, ...boxes.map(side), boxes.length > 1 ? Math.cbrt(bulk) : 0);
   return Math.min(2, Math.max(least(detail), longest / (DETAIL[detail] || DETAIL.normal)));
 }
-const grainIn = (list) => list.reduce((m, n) => Math.min(m, n.relief ? grainOf(n.relief) : Infinity, n.shapes ? grainIn(n.shapes) : Infinity), Infinity);
+const grainIn = (list, of = grainOf) => list.reduce((m, n) => Math.min(m, n.relief ? of(n.relief) : Infinity, n.shapes ? grainIn(n.shapes, of) : Infinity), Infinity);
 const faceIn = (list) => list.reduce((m, n) => { const v = n.shape === 'face' ? n.size : n.shapes ? faceIn(n.shapes) : 0; return v && (!m || v < m) ? v : m; }, 0);
 // A part's own cell: the build's, or finer when it asks (its longest side over its own detail's cells; coarser grids
 // than normal, the first look's, keep the same share).
@@ -629,6 +629,8 @@ export function cellOf(part, cell, detail) {
   if (face) cell = Math.min(cell, Math.max(least(detail), face / ({ preview: 26, draft: 42, normal: 68, fine: 100 }[detail] || 68)));
   const grain = grainIn(part.shapes); // and so does what cloth and leather are made of, when it's for printing
   if (grain < Infinity && (detail === 'normal' || detail === 'fine')) cell = Math.min(cell, Math.max(least(detail), grain / (detail === 'fine' ? 4 : 3)));
+  const crisp = grainIn(part.shapes, crispOf);
+  if (crisp < Infinity) cell = Math.min(cell, Math.max(least(detail), crisp * ({ preview: 1, draft: 0.62, normal: 0.5, fine: 0.36 }[detail] || 0.5)));
   if (!part.detail) return cell;
   const b = boxOf(part.shapes.map((n) => compile(n, I))), longest = Math.max(1, b[1][0] - b[0][0], b[1][1] - b[0][1], b[1][2] - b[0][2]);
   const own = longest / DETAIL[part.detail] * Math.max(1, DETAIL.normal / (DETAIL[detail] || DETAIL.normal));

@@ -33,11 +33,25 @@ photorealistic in form.
 
 ## Next
 
-1. Skin tones by name; long hair opens at the sides of the back; hairlines a little toothed.
-2. The body: shoulders and arms look puffy in clothes, belts stand out at the top edge, the cloak's hang, the muscular
-   chest too round, boots too rounded, a buckle that hardly shows. More folds in cloth.
-3. A head makes its part slow (about 20 to 40 s for a 120 mm figure at normal detail).
+1. Skin tones by name; long hair opens at the sides of the back, and some comes through a hat's brim; hairlines a little
+   toothed.
+2. Clothes: the cloak doesn't reach the shoulders when the body leans far ahead; a staff has to be turned by hand to
+   stand upright. Every garment is made in every pose by the tests, but only some have been looked at.
+3. Speed: a part with a head or plate armour takes about 20 to 40 s.
 4. Print checks at the sizes people order (28 to 32 mm, 75 mm, 150 mm): nothing thinner than a service takes.
 5. Give the assistant the library (`libraryGuide()` in its context, `src/Assistant.php`), then try an elf for a tabletop game.
 6. A Library browser in the app: packs, pictures, settings, Add.
 7. Tests for the library; README and CLAUDE.md.
+
+## Cloth, plate, hats, props
+
+- `relief.js`: what a layer's surface does on top of its shape: folds, hems, stitches, weave, leather, mail, scales,
+  quilting, fur, dents. `cloth.js` says where folds run on a posed body; sculpt.js sets them on the garment's surface.
+- Plate armour is rigid forms of its own (lofts in the body's frames), never a grown layer: grown, it looked like cloth.
+  `{kind: 'crisp', size}` asks for a grid fine enough for its edges, in a draft too.
+- Garments in different parts know each other (`worn`): a belt goes over whatever is under it.
+- `headwear.js`: hats, hoods, helmets, crowns, glasses, fitted to a head. `props.js`: things to hold and carry, bases,
+  scenery. Held things are made in life size and scaled by the hand.
+- A `grip` hand closes round `grip_holds` mm (0.3 mm to spare); `grip_ajar` leaves a way in from the side.
+- Weapons: none as a piece of its own, at any size, with or without a hand on it (a test looks at the names). A whole
+  figure may have a simple miniature one moulded on, as `Assistant::WEAPONS` says; keep that text whole.

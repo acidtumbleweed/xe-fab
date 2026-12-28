@@ -18,6 +18,7 @@ function noise(x, y, z) {
 }
 
 const KINDS = {
+  crisp: () => [() => 0, 0], // nothing on the surface: only asks for a grid fine enough for plate's edges (its cells `size`), in a draft too
   folds(r) { const S = strands(r.paths, r.ease); return [(x, y, z) => { const s = S.f(x, y, z, 0); return s >= 0 ? 0 : r.depth * ease(-s / r.r); }, r.depth]; },
   band(r) {
     const i = invert(r.m), half = r.width / 2, soft = r.soft || 0;
@@ -25,7 +26,7 @@ const KINDS = {
       const z = i[8] * X + i[9] * Y + i[10] * Z + i[11] - r.z, a = abs(z); if (a > half) return 0;
       const x = i[0] * X + i[1] * Y + i[2] * Z + i[3], y = i[4] * X + i[5] * Y + i[6] * Z + i[7]; if (r.reach && x * x + y * y > r.reach * r.reach) return 0;
       if (soft) return r.depth * ease(1 - a / half);
-      let h = r.depth * ease((half - a) / (0.25 * half));
+      let h = r.depth * ease((half - a) / (0.55 * half));
       if (r.stitch) { const w = Math.atan2(y, x) * sqrt(x * x + y * y) / r.stitch, u = abs(w - Math.round(w)); h -= 0.7 * r.depth * ease(1 - a / (0.3 * half)) * ease((0.36 - u) / 0.12); }
       return h;
     }, r.depth];
@@ -46,9 +47,25 @@ const KINDS = {
       const n = abs(noise(x * q + w * a, y * q + w * b, z * q - w * a)); return -r.depth * ease(1 - n / 0.16) * ease(0.45 + 1.1 * a);
     }, 0];
   },
+  // Rings linked in rows (mail): each row's bumps halfway between those of the next.
+  mail(r) { const q = 1 / r.size; return [(x, y, z) => { const v = z * q * 1.25, j = Math.round(v), dv = v - j, u = (x + 0.6 * y) * q + (j & 1) * 0.5, du = u - Math.round(u), d = sqrt(du * du + dv * dv); return r.depth * (1 - ease(abs(d - 0.3) / 0.2)); }, r.depth]; },
+  // Fur: tufts in columns down and outward from a neck at z, each rising to its tip over the next, no two in step.
+  fur(r) {
+    const i = invert(r.m), n = r.around;
+    return [(X, Y, Z) => {
+      const x = i[0] * X + i[1] * Y + i[2] * Z + i[3], y = i[4] * X + i[5] * Y + i[6] * Z + i[7], z = i[8] * X + i[9] * Y + i[10] * Z + i[11], rho = sqrt(x * x + y * y), v0 = (rho + r.z - z) / r.size;
+      let h = 0; const a = (Math.atan2(y, x) / (2 * Math.PI)) * n + 0.35 * noise(v0 * 0.9, r.seed, 0.5);
+      for (const c of [Math.floor(a), Math.floor(a) + 1]) { const k = ((c % n) + n) % n, v = v0 * (0.85 + 0.15 * hash(k, 3, r.seed)) + 0.5 * hash(k, 7, r.seed), t = v - floor(v), w = 0.95 * (1 - 0.75 * t * t), d = abs(a - c - 0.25 * hash(k, floor(v), r.seed) * t); if (d < w) h = max(h, (0.25 + 0.75 * t) * sqrt(1 - (d / w) ** 2) * ease((1 - t) / 0.12)); }
+      return r.depth * h;
+    }, r.depth];
+  },
+  // Quilting: soft pads between seams, along z (rows 0) or in diamonds (rows 1).
+  quilt(r) { const q = 1 / r.size, i = invert(r.m); return [(X, Y, Z) => { const x = i[0] * X + i[1] * Y + i[2] * Z + i[3], y = i[4] * X + i[5] * Y + i[6] * Z + i[7], z = i[8] * X + i[9] * Y + i[10] * Z + i[11], n = r.around, a = Math.atan2(y, x) / (2 * Math.PI) * n, s = z * q, u = r.diamond ? a + s : a, v = r.diamond ? a - s : 0.5, e = (w) => abs(Math.sin(Math.PI * w)); return r.depth * sqrt(min(e(u), r.diamond ? e(v) : 1)); }, r.depth]; },
+  // Overlapping scales, round ends down.
+  scales(r) { const q = 1 / r.size; return [(x, y, z) => { let h = 0; const v = z * q * 1.5, u0 = (x + 0.6 * y) * q; for (let j = Math.floor(v); j <= Math.floor(v) + 1; j++) { const u = u0 + (j & 1) * 0.5, du = u - Math.round(u), dv = v - j, low = 1.35 * sqrt(max(0, 0.25 - du * du)); if (dv > -low + 0.45 - 0.45) h = max(h, 0.35 + 0.65 * max(0, 1 - max(0, dv + low))); } return r.depth * h; }, r.depth]; },
   dents(r) { const q = 1 / r.size; return [(x, y, z) => { const n = noise(x * q, y * q, z * q), m = noise(x * q * 2.7 + 3, y * q * 2.7, z * q * 2.7); return r.depth * (0.75 * n + 0.25 * m); }, r.depth]; },
 };
-const GRAIN = new Set(['weave', 'leather', 'dents']), FINE = { weave: 1, leather: 0.4 }; // (how fine a grid each needs, of its size)
+const GRAIN = new Set(['weave', 'leather', 'dents', 'mail', 'scales']), FINE = { weave: 1, leather: 0.4, mail: 0.55, scales: 0.6 }; // (how fine a grid each needs, of its size)
 
 // → {f(x, y, z), most}: most is the furthest it stands out. cell: the grid it'll be made on.
 export function reliefOf(list, cell = 0) {
@@ -62,5 +79,6 @@ export const scaledRelief = (list, s) => list.map((r) => {
   if (o.m) o.m = o.m.map((v, i) => (i % 4 === 3 ? v * s : v));
   return o;
 });
+export const crispOf = (list) => list.reduce((n, r) => (r.kind === 'crisp' ? min(n, r.size) : n), Infinity);
 // The finest grain there is, for choosing a grid.
 export const grainOf = (list) => list.reduce((n, r) => (FINE[r.kind] ? min(n, r.size * FINE[r.kind] * 2) : n), Infinity);

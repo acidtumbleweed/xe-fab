@@ -2,6 +2,7 @@
 // hands. All original forms, smooth and plain (no anatomical detail); children and teenagers always come dressed.
 
 import { AGES, ARMS, BUILDS, CLOTHES, FIGURES, HANDS, POSES, STYLES, bodyShapes, clothesShapes, footShapes, handShapes } from './body.js';
+import { HEADWEAR, headwearShapes } from './headwear.js';
 import { BEARDS, HAIR, beardShapes, hairShapes } from './hair.js';
 import { CHEEKS, EARS, EYES, FACES, JAWS, MOODS, MOUTHS, NOSES, ORIGINS, TUNES, faceAt, headOf } from './face.js';
 
@@ -39,6 +40,7 @@ const bodySettings = {
   pose: { about: '', choice: pick(POSES), default: 'stand' },
   left_arm: { about: 'instead of the pose\'s', choice: pick(ARMS), default: null }, right_arm: { about: '', choice: pick(ARMS), default: null },
   left_hand: { about: HAND_ABOUT, choice: pick(HANDS), default: null }, right_hand: { about: '', choice: pick(HANDS), default: null },
+  grip_holds: { about: 'how thick the thing is that goes in a "grip" hand, when it is printed apart or comes from elsewhere (0.3 mm is added to fit); left out for something made here in one piece', number: [0.5, 60], default: null, unit: 'mm' }, grip_ajar: { about: 'the grip hand open at the side, to lay something in that can\'t be slid through, with a drop of glue', flag: true, default: false },
   lean: { about: 'the back bent ahead (- back)', number: [-30, 60], default: 0, unit: 'degrees' }, sway: { about: 'to its left', number: [-30, 30], default: 0, unit: 'degrees' }, twist: { about: 'the chest turned to its left', number: [-50, 50], default: 0, unit: 'degrees' },
   look: { about: 'the head turned to its left', number: [-80, 80], default: 0, unit: 'degrees' }, nod: { about: 'the head down (- up)', number: [-45, 45], default: 0, unit: 'degrees' }, tilt: { about: 'the head toward its left shoulder', number: [-35, 35], default: 0, unit: 'degrees' },
   heads: { about: 'how many heads tall; fewer = a bigger head', number: [2.4, 9], default: null },
@@ -81,14 +83,19 @@ export const people = {
       make: (p, ctx) => { const h = headBelow(ctx); return h ? { shapes: beardShapes(h.set, { ...p.style, chin: p.style.chin * p.length, cheek: p.style.cheek * p.length, lip: p.style.lip * Math.sqrt(p.length) }, h.size, { seed: p.seed }) } : { shapes: [], notes: ['a beard goes "of" a people/head.'] }; },
     },
     {
+      id: 'headwear', name: 'Hats and helmets', group: 'Clothes', of: 'head', about: 'worn on a head and fitted to it: hats, hoods, helmets, crowns, glasses. A part of its own for another colour. Short or tied hair goes under a hat; under a helmet or a hood, no hair or "cropped".',
+      settings: { style: { about: 'hood: up, over the head (the clothes\' hood is down)', choice: HEADWEAR, default: 'wide hat' }, room: { about: 'for the hair under it, in shares of the head', number: [0, 0.25], default: 0.07 }, folds: { about: 'how deep the cloth folds', number: [0, 2], default: 1 }, seed: { about: 'other folds', number: [1, 99], default: 1 } },
+      make: (p, ctx) => { const h = headBelow(ctx); return h ? { shapes: headwearShapes(h.set, p.style, h.size, { room: p.room, seed: p.seed, folds: p.folds }) } : { shapes: [], notes: ['headwear goes "of" a people/head.'] }; },
+    },
+    {
       id: 'clothes', name: 'Clothes', group: 'Clothes', joins: true, of: 'body', about: 'clothes made on a body in its pose: a layer a little outside its skin.',
       settings: { wear: { about: 'any that go together', list: CLOTHES, default: ['tunic', 'belt', 'boots'] }, thick: { about: 'how far they stand off the skin; set by the height', number: [0.2, 6], default: null, unit: 'mm' }, folds: { about: 'how deep the cloth folds: 0 smooth, 1 natural', number: [0, 2], default: 1 }, fabric: { about: 'woven: threads you can see, for figures of 100 mm and up (slower to make)', choice: ['plain', 'woven'], default: 'plain' }, texture: { about: 'leather grain and threads: 0 none', number: [0, 2], default: 1 }, seed: { about: 'other folds of the same clothes', number: [1, 99], default: 1 } },
       make: (p, ctx) => ({ shapes: ctx.of?.asset === 'people/body' ? clothesShapes(ctx.of.set, p.wear, null, p.thick, { folds: p.folds, texture: p.texture, woven: p.fabric === 'woven', worn: [...p.wear, ...ctx.of.others.flatMap((q) => q.wear || [])], seed: Math.round(p.seed) }) : [], notes: ctx.of?.asset === 'people/body' ? [] : ['clothes go "of" a people/body.'] }),
     },
     {
       id: 'hand', name: 'Hand', group: 'Hands and feet', about: 'a left hand hanging from its wrist at 0, palm toward -x, thumb toward -y (mirror it for a right one).', anchors: ['grip', 'palm'],
-      settings: { length: { about: 'wrist to fingertip', number: [3, 200], default: 40, unit: 'mm' }, pose: { about: '', choice: pick(HANDS), default: 'relaxed' } },
-      make: (p) => { const h = handShapes(p.length, p.pose, { thin: p.length < 14 ? 0.62 : 0.8 }); return { shapes: h.shapes, anchors: { grip: { ...h.grip, size: p.length }, palm: { ...h.palm, size: p.length } } }; },
+      settings: { length: { about: 'wrist to fingertip', number: [3, 200], default: 40, unit: 'mm' }, pose: { about: '', choice: pick(HANDS), default: 'relaxed' }, grip_holds: { about: 'how thick the thing is that goes in a "grip" hand, when it is printed apart or comes from elsewhere (0.3 mm is added to fit); left out for something made here in one piece', number: [0.5, 60], default: null, unit: 'mm' }, grip_ajar: { about: 'the grip hand open at the side, to lay something in that can\'t be slid through, with a drop of glue', flag: true, default: false } },
+      make: (p) => { const h = handShapes(p.length, p.pose, { holds: p.grip_holds, ajar: p.grip_ajar, thin: p.length < 14 ? 0.62 : 0.8 }); return { shapes: h.shapes, anchors: { grip: { ...h.grip, size: p.length }, palm: { ...h.palm, size: p.length } } }; },
     },
     {
       id: 'foot', name: 'Foot', group: 'Hands and feet', about: 'a left foot on z = 0, toes toward -y, under its ankle (mirror it for a right one).', anchors: ['ankle'],

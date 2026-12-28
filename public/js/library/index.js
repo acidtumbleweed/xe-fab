@@ -20,8 +20,9 @@
 
 import { hardware } from './hardware.js';
 import { people } from './people.js';
+import { props } from './props.js';
 
-export const PACKS = [people, hardware];
+export const PACKS = [people, props, hardware];
 
 const byId = new Map();
 for (const p of PACKS) for (const a of p.assets) { a.key = `${p.id}/${a.id}`; a.pack = p; byId.set(a.key, a); }

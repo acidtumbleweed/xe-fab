@@ -12,6 +12,10 @@ import { build, lidForPrinting } from '../public/js/enclosure.js';
 import { indexMesh, meshBounds, meshVolume, readStl, write3mf, writeStl, crc32, zip } from '../public/js/files.js';
 import { readModel, splitBodies } from '../public/js/import.js';
 import { cellFor, distanceOf, makeBuild, makeBuildAsync, movedPart, normalizeBuild, piecesOf, placing, simplify, strokeShape, surface } from '../public/js/sculpt.js';
+import { assets, assetOf, checkSettings, fullSettings } from '../public/js/library/index.js';
+import { ARMS, CLOTHES, HANDS, POSES } from '../public/js/library/body.js';
+import { HEADWEAR } from '../public/js/library/headwear.js';
+import { makePart, readyFor, resolveBuild } from '../public/js/sculpt.js';
 import { PRESETS, presetBuild, presetNotes } from '../public/js/presets.js';
 
 let passed = 0, failed = 0;
@@ -729,6 +733,62 @@ test('builds: brush strokes stand out of (or sink into) the surface by their hei
     const made = makeBuild(b, 'draft');
     assert.equal(openEdgesIn(made.parts[0].positions), 0);
   }
+});
+
+// ---- The library ---------------------------------------------------------------------------------------------------
+
+// Every number in a list of shapes is a number, and there is something in it.
+const sound = (shapes, what) => { assert.ok(shapes.length, `${what}: nothing made`); JSON.stringify(shapes, (k, v) => { if (typeof v === 'number') assert.ok(Number.isFinite(v), `${what}: ${k} is ${v}`); return v; }); };
+const asset = (name, key, more = {}) => ({ name, shape: 'asset', asset: key, ...more });
+const body = (set = {}) => asset('Body', 'people/body', { set: { height: 60, ...set } });
+const head = asset('Head', 'people/head', { on: 'Body/neck' });
+const resolved = async (parts) => { const build = { format: 1, parts }; await readyFor(build); return resolveBuild(build); };
+
+test('library: every asset makes something with every one of its choices', async () => {
+  await readyFor({ parts: [{ shapes: [head] }] });
+  const hosts = { body: { asset: 'people/body', set: fullSettings(assetOf('people/body'), { height: 60 }), others: [] }, head: { asset: 'people/head', set: fullSettings(assetOf('people/head'), { size: 9 }), others: [] } };
+  for (const a of assets()) {
+    const sets = [{}];
+    for (const [k, s] of Object.entries(a.settings)) if (s.choice) sets.push(...Object.keys(s.choice).map((c) => ({ [k]: c }))); else if (s.flag) sets.push({ [k]: !s.default }); else if (s.list) sets.push(...s.list.map((c) => ({ [k]: [c] })));
+    for (const set of sets) {
+      const problems = [], got = a.make(fullSettings(a, checkSettings(a, set, a.name, problems)), { of: a.of ? hosts[a.of] : null, size: null, op: 'add' }), what = `${a.key} ${JSON.stringify(set)}`;
+      assert.deepEqual(problems, [], what);
+      if (!/"none"/.test(what)) sound(got.shapes, what);
+    }
+  }
+});
+test('library: every garment follows every pose', () => {
+  const clothes = assetOf('people/clothes'), of = (pose) => ({ asset: 'people/body', set: fullSettings(assetOf('people/body'), { height: 60, pose }), others: [] });
+  const made = Object.keys(POSES).map((pose) => { const got = clothes.make(fullSettings(clothes, { wear: CLOTHES }), { of: of(pose) }); sound(got.shapes, pose); return JSON.stringify(got.shapes); });
+  assert.equal(new Set(made).size, Object.keys(POSES).length); // each its own
+});
+test('library: clothes in parts of their own know what else is worn', async () => {
+  const belt = asset('Belt', 'people/clothes', { of: 'Body', set: { wear: ['belt'] } }), over = async (wear) => { const { build } = await resolved([{ name: 'A', shapes: [body()] }, { name: 'B', shapes: [asset('W', 'people/clothes', { of: 'Body', set: { wear } })] }, { name: 'C', shapes: [belt] }]); let g = 0; JSON.stringify(build.parts[2], (k, v) => { if (k === 'grow') g = Math.max(g, v); return v; }); return g; };
+  assert.ok(await over(['tunic']) > await over(['trousers']));
+  assert.ok(await over(['breastplate']) > await over(['tunic']));
+});
+test('library: a grip hand opens to what it holds, and lets it in from the side when ajar', async () => {
+  for (const [length, holds, ajar] of [[24, 5, false], [12, 2, true], [12, 3.5, false]]) {
+    const { build } = await resolved([{ name: 'Hand', shapes: [asset('Hand', 'people/hand', { set: { length, pose: 'grip', grip_holds: holds, grip_ajar: ajar } })] }]);
+    const P = makePart(build.parts[0], length / 70).positions, [cx, , cz] = assetOf('people/hand').make(fullSettings(assetOf('people/hand'), { length, pose: 'grip', grip_holds: holds, grip_ajar: ajar })).anchors.grip.at;
+    let near = Infinity, way = 0;
+    for (let i = 0; i < P.length; i += 3) near = Math.min(near, Math.hypot(P[i] - cx, P[i + 2] - cz));
+    for (let a = 0; a < 6.28; a += 0.06) { let w = Infinity; for (let i = 0; i < P.length; i += 3) { const x = P[i] - cx, z = P[i + 2] - cz; if (x * Math.cos(a) + z * Math.sin(a) > 0) w = Math.min(w, Math.abs(x * Math.sin(a) - z * Math.cos(a))); } way = Math.max(way, 2 * w); }
+    assert.ok(Math.abs(2 * near - holds - 0.3) < 0.08, `${holds} mm: opens ${(2 * near).toFixed(2)}`);
+    assert.equal(way > holds, ajar, `${holds} mm: ${way.toFixed(2)} from the side`);
+  }
+});
+test('library: a dressed figure with a hat and a lantern comes out closed', async () => {
+  const at = { left_arm: 'hold up', left_hand: 'grip' }, made = await makeBuildAsync({ format: 1, detail: 'draft', parts: [
+    { name: 'Skin', shapes: [body(at), head] }, { name: 'Clothes', shapes: [asset('C', 'people/clothes', { of: 'Body', set: { wear: ['tunic', 'boots'] } })] }, { name: 'Plate', shapes: [asset('P', 'people/clothes', { of: 'Body', set: { wear: ['breastplate', 'shoulder pads'] } })] },
+    { name: 'Hat', shapes: [asset('H', 'people/headwear', { of: 'Head', set: { style: 'wizard hat' } })] }, { name: 'Lantern', shapes: [asset('L', 'props/lantern', { on: 'Body/left hand' })] }] });
+  assert.equal(made.parts.length, 5);
+  for (const p of made.parts) assert.equal(openEdgesIn(p.positions), 0, p.name);
+});
+test('library: no weapon is a piece of its own', () => {
+  // (not the head's: a mouth may be a cupid's bow)
+  const names = assets().filter((a) => a.key !== 'people/head').flatMap((a) => [a.id, a.name, ...Object.values(a.settings).flatMap((s) => (s.choice ? Object.keys(s.choice) : s.list || []))]).concat(Object.keys(HEADWEAR), Object.keys(HANDS), Object.keys(ARMS));
+  assert.deepEqual(names.filter((n) => /\b(sword|dagger|knife|axe|bow|crossbow|spear|lance|mace|hammer|gun|pistol|rifle|cannon|blade|arrow|bullet)s?\b/i.test(n)), []);
 });
 
 function concatAll(list) {
