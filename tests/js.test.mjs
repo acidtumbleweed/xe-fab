@@ -742,6 +742,7 @@ const sound = (shapes, what) => { assert.ok(shapes.length, `${what}: nothing mad
 const asset = (name, key, more = {}) => ({ name, shape: 'asset', asset: key, ...more });
 const body = (set = {}) => asset('Body', 'people/body', { set: { height: 60, ...set } });
 const head = asset('Head', 'people/head', { on: 'Body/neck' });
+const pathPoints = (list, out = []) => { for (const n of list) { for (const p of n.paths || []) out.push(...p); if (n.shapes) pathPoints(n.shapes, out); } return out; };
 const resolved = async (parts) => { const build = { format: 1, parts }; await readyFor(build); return resolveBuild(build); };
 
 test('library: every asset makes something with every one of its choices', async () => {
@@ -767,6 +768,21 @@ test('library: clothes in parts of their own know what else is worn', async () =
   assert.ok(await over(['tunic']) > await over(['trousers']));
   assert.ok(await over(['breastplate']) > await over(['tunic']));
 });
+test('library: necklaces hang on what is worn, in any pose', async () => {
+  for (const [pose, wear] of [['stand', ['tunic', 'belt']], ['cast', ['robe', 'wide sleeves']], ['crouch', ['shirt', 'vest', 'trousers']], ['kneel', ['shirt', 'long coat']]]) {
+    const { build } = await resolved([{ name: 'A', shapes: [body({ pose })] }, { name: 'B', shapes: [asset('W', 'people/clothes', { of: 'Body', set: { wear, texture: 0 } })] }, { name: 'C', shapes: [asset('J', 'people/jewellery', { of: 'Body', set: { wear: ['amulet'] } })] }]);
+    const under = distanceOf({ name: 'U', shapes: [...build.parts[0].shapes, ...build.parts[1].shapes] }, 0.7), cord = pathPoints(build.parts[2].shapes.filter((n) => n.name === 'Cord' || n.shapes?.some((q) => q.name === 'Cord')));
+    assert.ok(cord.length > 40, pose);
+    const d = cord.map(([x, y, z, r]) => under(x, y, z) - r), touching = d.filter((v) => v < 0.15).length;
+    assert.ok(Math.min(...d) > -0.45, `${pose}: sunk ${Math.min(...d).toFixed(2)}`);
+    assert.ok(touching > d.length * 0.35, `${pose}: only ${touching} of ${d.length} touch`);
+  }
+});
+test('library: jewellery and the open clothes come out closed', async () => {
+  const made = await makeBuildAsync({ format: 1, detail: 'draft', parts: [{ name: 'Skin', shapes: [body({ pose: 'cast' }), head] }, { name: 'Coat', shapes: [asset('C', 'people/clothes', { of: 'Body', set: { wear: ['shirt', 'wide sleeves', 'long coat', 'sandals'] } })] },
+    { name: 'Gold', shapes: [asset('J', 'people/jewellery', { of: 'Body', set: { wear: ['beads', 'torc', 'brooch', 'bangles', 'key ring'] } }), asset('E', 'people/earrings', { of: 'Head', set: { style: 'hoops' } })] }, { name: 'Hat', shapes: [asset('H', 'people/headwear', { of: 'Head', set: { style: 'flower crown' } })] }] });
+  for (const p of made.parts) { assert.equal(openEdgesIn(p.positions), 0, p.name); assert.ok(p.positions.length > 900, p.name); }
+});
 test('library: a grip hand opens to what it holds, and lets it in from the side when ajar', async () => {
   for (const [length, holds, ajar] of [[24, 5, false], [12, 2, true], [12, 3.5, false]]) {
     const { build } = await resolved([{ name: 'Hand', shapes: [asset('Hand', 'people/hand', { set: { length, pose: 'grip', grip_holds: holds, grip_ajar: ajar } })] }]);
@@ -785,7 +801,6 @@ test('library: a dressed figure with a hat and a lantern comes out closed', asyn
   assert.equal(made.parts.length, 5);
   for (const p of made.parts) assert.equal(openEdgesIn(p.positions), 0, p.name);
 });
-const pathPoints = (list, out = []) => { for (const n of list) { for (const p of n.paths || []) out.push(...p); if (n.shapes) pathPoints(n.shapes, out); } return out; };
 test('library: a staff held up stands upright, down to the ground', async () => {
   for (const pose of ['stand', 'walk', 'heroic']) {
     const { build } = await resolved([{ name: 'A', shapes: [body({ pose, right_arm: 'hold up', right_hand: 'grip' })] }, { name: 'Staff', shapes: [asset('S', 'props/staff', { on: 'Body/right hand', set: { style: 'plain' } })] }]), [staff] = build.parts[1].shapes, m = staff.m;
@@ -853,7 +868,8 @@ test('library: an open mouth is hollow, a shut one is not', async () => {
 test('library: no weapon is a piece of its own', () => {
   // (not the head's: a mouth may be a cupid's bow)
   const names = assets().filter((a) => a.key !== 'people/head').flatMap((a) => [a.id, a.name, ...Object.values(a.settings).flatMap((s) => (s.choice ? Object.keys(s.choice) : s.list || []))]).concat(Object.keys(HEADWEAR), Object.keys(HANDS), Object.keys(ARMS));
-  assert.deepEqual(names.filter((n) => /\b(sword|dagger|knife|axe|bow|crossbow|spear|lance|mace|hammer|gun|pistol|rifle|cannon|blade|arrow|bullet)s?\b/i.test(n)), []);
+  // (a bow tie is a necktie)
+  assert.deepEqual(names.filter((n) => n !== 'bow tie' && /\b(sword|dagger|knife|axe|bow|crossbow|spear|lance|mace|hammer|gun|pistol|rifle|cannon|blade|arrow|bullet)s?\b/i.test(n)), []);
 });
 
 function concatAll(list) {

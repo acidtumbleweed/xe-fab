@@ -3,6 +3,7 @@
 
 import { FOLK, AGES, ARMS, BUILDS, CLOTHES, FIGURES, HANDS, POSES, STYLES, bodyShapes, clothesShapes, footShapes, handShapes } from './body.js';
 import { HEADWEAR, coverOf, headwearShapes } from './headwear.js';
+import { EARRINGS, JEWELLERY, PENDANTS, earringShapes, jewelleryShapes } from './jewellery.js';
 import { BEARDS, HAIR, beardShapes, hairShapes } from './hair.js';
 import { CHEEKS, EARS, EYES, FACES, JAWS, MOODS, MOUTHS, NOSES, ORIGINS, TUNES, faceAt, headOf } from './face.js';
 
@@ -15,6 +16,7 @@ export function headSet(p, size) { // a head's own settings, with what its size 
   const bold = p.bold ?? (size < 9 ? 1 : size < 14 ? 0.75 : size < 22 ? 0.4 : size < 32 ? 0.15 : 0);
   return { years: p.years, figure: p.figure, origin: p.origin, weight: p.weight, face: p.face, eyes: p.eyes, nose: p.nose, mouth: p.mouth, ears: p.ears, jaw: p.jaw, cheeks: p.cheeks, expression: p.expression, tune: p.tune, bold, irises: p.irises && size >= 6 };
 }
+const wornOn = (ctx) => (ctx.of?.along || []).filter((q) => q.asset === 'people/clothes').flatMap((q) => q.set.wear || []);
 const hatOn = (ctx, set) => { const hat = ctx.of?.along?.map((q) => q.asset === 'people/headwear' && coverOf(set, q.set.style, q.set.room)).filter(Boolean); return hat?.length ? hat[0] : null; };
 const headBelow = (ctx) => { if (ctx.of?.asset !== 'people/head') return null; const size = ctx.of.set.size ?? ctx.of.size ?? 30; return { size, set: headSet(ctx.of.set, size) }; };
 function browShapes(set, brow, s) {
@@ -90,9 +92,19 @@ export const people = {
       make: (p, ctx) => { const h = headBelow(ctx); return h ? { shapes: headwearShapes(h.set, p.style, h.size, { room: p.room, seed: p.seed, folds: p.folds }) } : { shapes: [], notes: ['headwear goes "of" a people/head.'] }; },
     },
     {
-      id: 'clothes', name: 'Clothes', group: 'Clothes', joins: true, of: 'body', about: 'clothes made on a body in its pose: a layer a little outside its skin. They lie over each other in the right order by themselves, also when they are in several parts for their colours: shirt, trousers, tunic or robe, vest, armour, belt and boots, apron or tabard, cloak. t-shirt: short sleeves; tunic: to mid thigh; dress: to the knee, short sleeves; robe: to the ground; cloak: long, open in front; cape: to the thigh; mantle: over the shoulders only; hood: lying on the back (up: headwear); sash: round the waist; apron: with a bib; tabard: a panel before and behind; strap: across the chest from one shoulder; pouch: comes with a belt.',
+      id: 'clothes', name: 'Clothes', group: 'Clothes', joins: true, of: 'body', about: 'clothes made on a body in its pose: a layer a little outside its skin. They lie over each other in the right order by themselves, also when they are in several parts for their colours: shirt, trousers, tunic or robe, vest, armour, belt and boots, apron or tabard, cloak. t-shirt: short sleeves; tunic: to mid thigh; dress: to the knee, short sleeves; robe: to the ground; cloak: long, open in front; cape: to the thigh; mantle: over the shoulders only; hood: lying on the back (up: headwear); sash: round the waist; apron: with a bib; tabard: a panel before and behind; strap: across the chest from one shoulder; pouch: comes with a belt. jacket and long coat (to the knee): worn open over a shirt, tunic or vest; dungarees: trousers with a bib and straps; braces: two straps over the shoulders; bodice: laced in front, over a dress or shirt; waist apron: tied round the waist, no bib; wide sleeves: over the sleeves of a robe, dress or tunic, open and hanging from the elbow; puffed sleeves: at the shoulders; bracers: leather round the forearms; socks: to the knee; leg wraps: cloth wound up the shins; sandals: on bare feet.',
       settings: { wear: { about: 'any that go together', list: CLOTHES, default: ['tunic', 'belt', 'boots'] }, thick: { about: 'how far they stand off the skin; set by the height', number: [0.2, 6], default: null, unit: 'mm' }, folds: { about: 'how deep the cloth folds: 0 smooth, 1 natural', number: [0, 2], default: 1 }, fabric: { about: 'woven: threads you can see, for figures of 100 mm and up (slower to make)', choice: ['plain', 'woven'], default: 'plain' }, texture: { about: 'leather grain and threads: 0 none', number: [0, 2], default: 1 }, seed: { about: 'other folds of the same clothes', number: [1, 99], default: 1 } },
       make: (p, ctx) => ({ shapes: ctx.of?.asset === 'people/body' ? clothesShapes(ctx.of.set, p.wear, null, p.thick, { folds: p.folds, texture: p.texture, woven: p.fabric === 'woven', worn: [...p.wear, ...ctx.of.others.flatMap((q) => q.wear || [])], seed: Math.round(p.seed) }) : [], notes: ctx.of?.asset === 'people/body' ? [] : ['clothes go "of" a people/body.'] }),
+    },
+    {
+      id: 'jewellery', name: 'Jewellery', group: 'Jewellery', joins: true, of: 'body', about: 'on a body, over whatever it wears; necklaces hang by their own weight, in any pose. amulet: a cord with a pendant on the chest; beads: round the neck, graded; long beads: to the waist; chain: heavy, over the shoulders, with a badge; torc: a stiff ring open in front; choker: close on the neck; brooch: on the left of the chest; armbands, bangles (three each), rings on both arms and hands; key ring: on the hip, from a belt. Give it its own part, in gold (#d8ab3c) or silver (#c3c9d1).',
+      settings: { wear: { about: 'any that go together; no more than two round the neck', list: JEWELLERY, default: ['amulet'] }, pendant: { about: 'what hangs from an amulet or a chain', choice: pick(PENDANTS), default: 'gem' }, big: { about: 'the pendant, brooch and keys: 1 usual', number: [0.5, 2.5], default: 1 } },
+      make: (p, ctx) => ({ shapes: ctx.of?.asset === 'people/body' ? jewelleryShapes(ctx.of.set, p.wear, wornOn(ctx), { kind: p.pendant, big: p.big }) : [], notes: ctx.of?.asset === 'people/body' ? [] : ['jewellery goes "of" a people/body.'] }),
+    },
+    {
+      id: 'earrings', name: 'Earrings', group: 'Jewellery', joins: true, of: 'head', about: 'in the ears of a head; long hair hides them (tied back, up or short hair shows them).',
+      settings: { style: { about: '', choice: pick(EARRINGS), default: 'hoops' }, pendant: { about: 'what hangs from drops', choice: pick(PENDANTS), default: 'drop' }, side: { about: '', choice: { both: 1, left: 1, right: 1 }, default: 'both' }, big: { about: '1 usual', number: [0.5, 2.5], default: 1 } },
+      make: (p, ctx) => { const on = headBelow(ctx); return { shapes: on ? earringShapes(on.set, on.size, p.style, { side: p.side, kind: p.pendant, big: p.big }) : [], notes: on ? [] : ['earrings go "of" a people/head.'] }; },
     },
     {
       id: 'hand', name: 'Hand', group: 'Hands and feet', about: 'a left hand hanging from its wrist at 0, palm toward -x, thumb toward -y (mirror it for a right one).', anchors: ['grip', 'palm'],

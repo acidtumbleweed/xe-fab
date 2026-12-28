@@ -148,6 +148,13 @@ export function headOf(set) {
     return { P, eyes, corners, shut };
   });
 }
+// Where an earring goes: the middle of the lobe, near the ear's low end (side 1: the left one).
+export function lobeOf(head, side) {
+  const { P } = head, on = []; let low = Infinity;
+  for (let v = 0; v < data.body; v++) if (data.ear[v] > 0.3 && P[v * 3] * side > 0) { on.push(v); low = min(low, P[v * 3 + 2]); }
+  const near = on.filter((v) => P[v * 3 + 2] < low + 0.022), c = [0, 1, 2].map((q) => near.reduce((n, v) => n + P[v * 3 + q], 0) / near.length);
+  return [near.reduce((n, v) => (P[v * 3] * side > n * side ? P[v * 3] : n), 0) - side * 0.006, c[1], c[2] + 0.004];
+}
 // Forms a little deeper than they are: away from a smoothed copy.
 function relief(P, bold) {
   const n = data.body, { near } = data; let a = Float32Array.from(P.subarray(0, n * 3)), b = new Float32Array(n * 3);

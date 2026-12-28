@@ -235,7 +235,7 @@ function scaled(n, s) {
   return o;
 }
 // What primitive() counts on, for shapes that come from an asset (not through normalizeBuild).
-function whole(n) {
+export function whole(n) {
   const o = { ...n };
   if (['box', 'cylinder', 'loft', 'extrude'].includes(o.shape)) o.round = o.round || 0;
   if (o.shape === 'capsule') o.r2 = o.r2 ?? o.r;
