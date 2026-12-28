@@ -929,6 +929,12 @@ test('library: every thing goes into an empty recipe and beside a dressed figure
 test('library: a piece is changed and taken out, with what is on it', () => {
   const thing = (name) => THINGS.find((t) => t.name === name), start = presetBuild('character', { height: 60 });
   assert.equal(figureHeight(start), 60);
+  // Dungarees take the trousers' place, a T-shirt the shirt's; what goes over them leaves them on.
+  const wearing = (b) => piecesIn(b).filter((q) => q.asset === 'people/clothes').flatMap((q) => q.set.wear), man = addThing({ format: 1, parts: [] }, thing('Man')).build;
+  assert.ok(wearing(man).includes('trousers') && wearing(man).includes('shirt'));
+  const farm = addThing(man, thing('Dungarees')); assert.ok(!wearing(farm.build).includes('trousers') && wearing(farm.build).includes('dungarees') && wearing(farm.build).includes('shirt')); assert.match(farm.also.join(), /trousers taken off/);
+  const tee = addThing(man, thing('T-shirt')).build; assert.ok(!wearing(tee).includes('shirt') && wearing(tee).includes('trousers'));
+  const vest = addThing(man, thing('Vest')); assert.ok(wearing(vest.build).includes('shirt') && !vest.also.length);
   const held = addThing(start, thing('Gnarled staff')), body = () => piecesIn(held.build).find((q) => q.name === 'Body').set;
   assert.equal(body().right_hand, 'grip');
   assert.equal(placesFor(start, thing('Gnarled staff'))[0].value, 'Body/right hand');

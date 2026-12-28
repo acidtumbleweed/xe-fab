@@ -41,6 +41,21 @@ export function figureHeight(build) {
 const usualBody = (height) => ({ body: { height, pose: 'relaxed' }, head: {} }), SHIRT = [['shirt', '#ece6d8']], TROUSERS = [['trousers', '#4e4a45']];
 const besides = (wear) => [...(/^(t-)?shirt$/.test(wear) ? [] : SHIRT), ...(/^(trousers|shorts|dungarees)$/.test(wear) ? [] : TROUSERS)];
 
+// Clothes that go in the same place, right on the skin: one takes the other's.
+const SAME = [['t-shirt', 'shirt'], ['trousers', 'shorts', 'dungarees']];
+function takeOff(build, body, wear) {
+  const off = SAME.filter((g) => wear.some((w) => g.includes(w))).flat(), gone = [];
+  for (const q of piecesIn(build)) {
+    if (q.asset !== 'people/clothes' || (hostOf(q) || '').toLowerCase() !== body.toLowerCase()) continue;
+    const got = find(build, q.name), list = got.n.set?.wear, keep = Array.isArray(list) ? list.filter((w) => !off.includes(w)) : null;
+    if (!keep || keep.length === list.length) continue;
+    gone.push(...list.filter((w) => off.includes(w)));
+    if (keep.length) got.n.set = { ...got.n.set, wear: keep }; else got.list.splice(got.list.indexOf(got.n), 1);
+  }
+  build.parts = build.parts.filter((p) => p.shapes.length);
+  return gone;
+}
+
 // place: one of placesFor's values; set: settings on top of the thing's own; color. → {build, name, also: what else was
 // done, in words}
 export function addThing(from, thing, { place = null, set = {}, color = null, height = 75 } = {}) {
@@ -63,6 +78,8 @@ export function addThing(from, thing, { place = null, set = {}, color = null, he
     let host = place && find(build, place)?.n.name;
     if (!host) host = piecesIn(build).filter((q) => q.asset === KIND[a.of]).pop()?.name;
     if (!host) { const u = usualBody(height), it = addPerson(u.body, u.head, { dressed: besides(thing.set.wear?.[0]) }, 'Person', '#d9ad90'); host = it[a.of]; also.push('a person to wear it'); }
+    const gone = thing.asset === 'people/clothes' ? takeOff(build, host, settings.wear || []) : [];
+    if (gone.length) also.push(`the ${gone.join(' and ')} taken off`);
     part(name, [{ ...n, of: host }]);
     return { build, name, also };
   }
