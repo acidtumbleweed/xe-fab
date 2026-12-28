@@ -159,3 +159,45 @@ export function sheet(P, T, half) {
     },
   };
 }
+
+// Strands: many tapering paths [[x, y, z, r], ...] as one shape, each eased into its neighbours over k (hair, fur, rope).
+export function strands(paths, k) {
+  const S = [];
+  paths.forEach((p, i) => { for (let j = 1; j < p.length; j++) S.push([...p[j - 1], ...p[j], i]); });
+  const n = S.length, order = S.map((_, i) => i), box = [], kid = [], last = [];
+  const lo = (s, a) => min(s[a] - s[3], s[a + 4] - s[7]), hi = (s, a) => max(s[a] + s[3], s[a + 4] + s[7]);
+  const build = (from, to) => {
+    const at = kid.length, b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]; kid.push(0); last.push(to); box.push(b);
+    for (let i = from; i < to; i++) for (let a = 0; a < 3; a++) { b[a] = min(b[a], lo(S[order[i]], a)); b[a + 3] = max(b[a + 3], hi(S[order[i]], a)); }
+    if (to - from <= 4) { kid[at] = -(from + 1); return at; }
+    let ax = 0; for (let a = 1; a < 3; a++) if (b[a + 3] - b[a] > b[ax + 3] - b[ax]) ax = a;
+    const part = order.slice(from, to).sort((p, q) => S[p][ax] + S[p][ax + 4] - S[q][ax] - S[q][ax + 4]); for (let i = from; i < to; i++) order[i] = part[i - from];
+    const half = (from + to) >> 1; build(from, half); kid[at] = build(half, to); return at;
+  };
+  build(0, n);
+  const B = Float32Array.from(box.flat()), C = Float32Array.from(order.flatMap((i) => S[i])), stack = new Int32Array(64), sd = new Float64Array(64);
+  const boxD = (q, x, y, z) => { const o = q * 6, dx = max(B[o] - x, 0, x - B[o + 3]), dy = max(B[o + 1] - y, 0, y - B[o + 4]), dz = max(B[o + 2] - z, 0, z - B[o + 5]); return sqrt(dx * dx + dy * dy + dz * dz); };
+  return {
+    box: [box[0].slice(0, 3).map((v) => v - k), box[0].slice(3).map((v) => v + k)],
+    f(x, y, z, need = Infinity) {
+      let d1 = Infinity, d2 = Infinity, own = -1, s = 1; stack[0] = 0; sd[0] = boxD(0, x, y, z);
+      if (sd[0] > need + k) return sd[0];
+      while (s) {
+        const q = stack[--s];
+        if (sd[s] > min(d2, d1 + k)) continue;
+        if (kid[q] < 0) {
+          for (let i = -kid[q] - 1; i < last[q]; i++) {
+            const o = i * 9, ex = C[o + 4] - C[o], ey = C[o + 5] - C[o + 1], ez = C[o + 6] - C[o + 2], px = x - C[o], py = y - C[o + 1], pz = z - C[o + 2], t = max(0, min(1, (px * ex + py * ey + pz * ez) / (ex * ex + ey * ey + ez * ez || 1))), dx = px - t * ex, dy = py - t * ey, dz = pz - t * ez;
+            const d = sqrt(dx * dx + dy * dy + dz * dz) - C[o + 3] - t * (C[o + 7] - C[o + 3]), l = C[o + 8];
+            if (l === own) { if (d < d1) d1 = d; } else if (d < d1) { d2 = d1; d1 = d; own = l; } else if (d < d2) d2 = d;
+          }
+          continue;
+        }
+        const a = q + 1, b = kid[q], da = boxD(a, x, y, z), db = boxD(b, x, y, z);
+        if (da < db) { stack[s] = b; sd[s++] = db; stack[s] = a; sd[s++] = da; } else { stack[s] = a; sd[s++] = da; stack[s] = b; sd[s++] = db; }
+      }
+      if (d2 - d1 >= k) return d1;
+      const h = (k - (d2 - d1)) / k; return d1 - h * h * k * 0.25;
+    },
+  };
+}

@@ -251,8 +251,8 @@ export function bodyShapes(set) {
     shapes.push(at(flipped(g.shin, g.side), { name: `${n} knee`, shape: 'group', blend: k(0.01), shapes: [{ name: 'Knee', shape: 'sphere', r: F.R(0.0302, 0.06 * mp) }, { name: 'Kneecap', shape: 'ellipsoid', size: [k(0.017) * L, k(0.013) * L, k(0.02) * L], at: [0, -F.R(0.0225), 0], blend: k(0.012) }] }));
     if (set.feet) shapes.push(at(flipped(g.foot, g.side), { name: `${n} foot`, shape: 'group', blend: k(0.006), shapes: footShapes(D.foot, D.ankle, { thin: D.thin, ankle: F.R(0.0172) }) }));
   }
-  // A child's or teenager's body always comes dressed.
-  if (D.young > 0.4) shapes.push(...clothesShapes(set, ['t-shirt', 'shorts'], { sk, F }));
+  // Dressed: a fitted top and shorts (a child or teenager always, whatever is asked).
+  if (set.dressed || D.young > 0.4) shapes.push(...clothesShapes(set, ['t-shirt', 'shorts'], { sk, F }));
   return { shapes, anchors: anchorsOf(sk) };
 }
 

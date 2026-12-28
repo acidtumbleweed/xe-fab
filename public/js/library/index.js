@@ -14,7 +14,8 @@
 //   first and go in as one (a nut keeps its hole to itself). op: what it does unless the recipe says ("cut": a hole).
 //   ctx: {of: the settings of the asset it follows, size: the anchor's}.
 // A setting:    {about, choice: {name: anything}, default, mix?: true} (mix: styles are sets of numbers, so
-//                 "round 0.6 + square 0.4" is one too), {about, number: [least, most], default, unit?}, {about, flag: true, default}
+//                 "round 0.6 + square 0.4" is one too), {about, number: [least, most], default, unit?}, {about, flag: true, default},
+//                 {about, amounts: {name: ...}} (numbers from -1 to 1 by name)
 //                 or {about, list: [names], default: []}. A default may be null: the asset (or its anchor) decides.
 
 import { hardware } from './hardware.js';
@@ -43,6 +44,7 @@ export function mixOf(value, choice) {
 // The numbers of a mix: each the shares' average (what isn't a number: the biggest share's).
 export function mixed(mix, choice) {
   const top = mix.reduce((a, b) => (b[1] > a[1] ? b : a)), out = { ...choice[top[0]] };
+  for (const [name] of mix) for (const [k, v] of Object.entries(choice[name])) if (typeof v === 'number') out[k] ??= 0; // (features name only what they change)
   for (const k of Object.keys(out)) if (typeof out[k] === 'number') out[k] = mix.reduce((n, [name, v]) => n + v * (choice[name][k] ?? 0), 0);
   return out;
 }
@@ -67,6 +69,10 @@ export function checkSettings(asset, raw, name, problems) {
       if (!Number.isFinite(v)) { problems.push(`${name}: ${key} is a number from ${lo} to ${hi}.`); continue; }
       if (v < lo || v > hi) problems.push(`${name}: ${key} goes from ${lo} to ${hi}.`);
       out[key] = r3(Math.min(hi, Math.max(lo, v)));
+    } else if (s.amounts) {
+      const got = {};
+      for (const [k, v] of Object.entries(value && typeof value === 'object' ? value : {})) { const n = Object.keys(s.amounts).find((c) => c === k.toLowerCase().trim()); if (!n || !Number.isFinite(Number(v))) problems.push(`${name}: ${key} takes numbers from -1 to 1 for ${list(s.amounts)}; not "${k.slice(0, 40)}".`); else if (Number(v)) got[n] = r3(Math.min(1.4, Math.max(-1.4, Number(v)))); }
+      if (Object.keys(got).length) out[key] = got;
     } else if (s.flag) out[key] = value === true || value === 'true' || value === 'yes';
     else if (s.list) {
       const all = (Array.isArray(value) ? value : String(value).split(/[,+]/)).map((v) => String(v).trim().toLowerCase()).filter(Boolean);
@@ -93,7 +99,7 @@ export function fullSettings(asset, set = {}) {
 export function libraryGuide() {
   const setting = ([k, s]) => {
     const usual = s.default === null || s.default === undefined || (s.list && !s.default.length) ? '' : ` = ${s.default}`;
-    const kind = s.choice ? Object.keys(s.choice).join('|') + (s.mix ? ' (mixable)' : '') : s.number ? `${s.number[0]}..${s.number[1]}${s.unit ? ' ' + s.unit : ''}` : s.flag ? 'true|false' : `any of [${s.list.join(', ')}]`;
+    const kind = s.choice ? Object.keys(s.choice).join('|') + (s.mix ? ' (mixable)' : '') : s.number ? `${s.number[0]}..${s.number[1]}${s.unit ? ' ' + s.unit : ''}` : s.flag ? 'true|false' : s.amounts ? `{name: -1..1} of ${Object.keys(s.amounts).join(', ')}` : `any of [${s.list.join(', ')}]`;
     return `    ${k}: ${kind}${usual}${s.about ? ` - ${s.about}` : ''}`;
   };
   return PACKS.map((p) => [`PACK ${p.id} (${p.name}): ${p.about}`, ...p.assets.map((a) => [

@@ -16,7 +16,11 @@ photorealistic in form.
   holes, springs, eyelets, brackets, hooks.
 - **People pack** (`body.js`, `people.js`): bodies by height, figure, build, age and style; 18 poses; arm and hand poses;
   hands; feet; 20 kinds of clothes. The user likes these bodies: they stay.
-- **Detailed surfaces** (`surface.js`): the distance to a triangle mesh, for the realistic heads. Not used yet.
+- **Detailed surfaces** (`surface.js`): the distance to a triangle mesh (heads) and to many tapering strands (hair).
+- **Realistic heads** (`face.js`, `public/data/faces.bin`, made by `bin/faces-data.py`): `people/head` with age, figure,
+  origin, weight, and mixable face, eyes, nose, mouth, ears (human to long elf and goblin), jaw, cheeks, eyebrows and
+  expression, 36 fine tunings, and features cut deeper when small.
+- **Hair and beards** (`hair.js`): `people/hair` (16 styles) and `people/beard` (7), locks grown from the scalp.
 
 ## Decided
 
@@ -28,13 +32,9 @@ photorealistic in form.
 
 ## Next
 
-1. `bin/faces-data.py` → `public/data/faces.bin`: the head cut through the neck (faces whose points all have
-   y + 0.3 z > 6.2 in MakeHuman's units: one clean loop of 44 edges), closed underneath, with the ages, origins and the
-   adjustments of head, forehead, eyebrows, eyes, nose, mouth, ears, chin and cheek, and the expressions.
-2. `people/head`: the mesh smoothed (Catmull and Clark), eyeballs, eyebrows; named, mixable choices for face, eyes, nose,
-   mouth, ears (human to pointed) and expression, with fine tuning. Its chin sits on the body's `neck` anchor, whose size
-   is the head's height. The data has to be loaded before `resolveBuild` and in `sculpt-worker.js`.
-3. Hair and beards; skin tones by name.
+1. Clothes as a true layer grown from the body's own shapes: the undersuit showed through the tunic.
+2. A finer grid for a part with a head in it: the face breaks up on a coarse one.
+3. Skin tones by name; long hair opens at the sides of the back.
 4. Fix: a lump where the trousers' legs meet, a shelf across the upper chest, fingers leaving crumbs at small sizes, the
    muscular chest too round, the cloak's hang.
 5. Give the assistant the library (`libraryGuide()` in its context, `src/Assistant.php`), then try an elf for a tabletop game.

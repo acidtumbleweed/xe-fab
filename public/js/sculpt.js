@@ -23,6 +23,8 @@
 //   shapes above by resolveBuild before anything is measured or made.
 // Any node may have on: "Node/anchor": its at and turn count from an anchor of an asset (top level lists only).
 
+import { faceShape, loadFaces } from './library/face.js';
+import { strands } from './library/surface.js';
 import { assetOf, checkSettings, fullSettings } from './library/index.js';
 import { textSegments, TEXT_CHARS } from './marks.js';
 import { I, apply, invert, mirrorOf, move, mul, own, placing, rot } from './places.js';
@@ -221,9 +223,10 @@ function scaled(n, s) {
   const o = { ...n }, V = (v) => v.map((c) => c * s);
   for (const k of ['at', 'size', 'from', 'to']) if (Array.isArray(o[k])) o[k] = V(o[k]);
   for (const k of ['r', 'r1', 'r2', 'R', 'h', 'round', 'blend', 'pitch', 'depth', 'stroke']) if (typeof o[k] === 'number') o[k] *= s;
-  if (n.shape === 'text') o.size = n.size * s;
+  if (n.shape === 'text' || n.shape === 'face') o.size = n.size * s;
   for (const k of ['points', 'profile', 'outline']) if (o[k]) o[k] = o[k].map(V);
   if (o.sections) o.sections = o.sections.map((q) => ({ at: V(q.at), size: V(q.size) }));
+  if (o.paths) { o.paths = o.paths.map((p) => p.map(V)); o.ease *= s; }
   if (o.m) o.m = o.m.map((v, i) => (i % 4 === 3 ? v * s : v));
   if (o.repeat?.step) o.repeat = { ...o.repeat, step: V(o.repeat.step) };
   if (o.shapes) o.shapes = o.shapes.map((c) => scaled(c, s));
@@ -447,6 +450,8 @@ function primitive(n) {
       return [(x, y, z) => oval(x, y, z, a, b, c), [[-a, -b, -c], [a, b, c]]];
     }
     case 'loft': return loft(n);
+    case 'strands': { const S = strands(n.paths, n.ease); return [S.f, S.box]; }
+    case 'face': return faceShape(n); // (a library head's: never in a recipe)
     case 'box': {
       const [hx, hy, hz] = n.size.map((v) => v / 2), r = n.round;
       return [(x, y, z) => {
@@ -646,7 +651,8 @@ function nearby(list, cell) {
 
 // A mesh without its crumbs: loose bits under a millimetre (and 5 cells) left where two cuts nearly meet, which a print
 // service would refuse. A part that is itself that small is kept whole.
-function swept({ verts, tris }, cell) {
+// filled: closed pockets inside go too (behind a head's eyes, between locks of hair), which only trap resin.
+function swept({ verts, tris }, cell, filled = false) {
   const up = new Int32Array(verts.length / 3).map((_, i) => i), find = (a) => { while (up[a] !== a) a = up[a] = up[up[a]]; return a; };
   for (let t = 0; t < tris.length; t += 3) { up[find(tris[t])] = find(tris[t + 1]); up[find(tris[t + 1])] = find(tris[t + 2]); }
   const boxes = new Map();
@@ -659,6 +665,11 @@ function swept({ verts, tris }, cell) {
   if (boxes.size < 2) return { verts, tris };
   const side = (b) => Math.max(b[3] - b[0], b[4] - b[1], b[5] - b[2]), most = Math.min(1, 5 * cell, 0.1 * Math.max(...[...boxes.values()].map(side)));
   const crumb = new Set([...boxes].filter(([, b]) => side(b) < most).map(([r]) => r));
+  if (filled) {
+    const bulk = new Map(), P = (v) => [verts[v * 3], verts[v * 3 + 1], verts[v * 3 + 2]];
+    for (let t = 0; t < tris.length; t += 3) { const [a, b, c] = [P(tris[t]), P(tris[t + 1]), P(tris[t + 2])], k = find(tris[t]); bulk.set(k, (bulk.get(k) || 0) + a[0] * (b[1] * c[2] - b[2] * c[1]) + a[1] * (b[2] * c[0] - b[0] * c[2]) + a[2] * (b[0] * c[1] - b[1] * c[0])); }
+    for (const [k, v] of bulk) if (v < 0) crumb.add(k);
+  }
   if (!crumb.size) return { verts, tris };
   const at = new Int32Array(up.length).fill(-1), V = [], T = [];
   for (const v of tris) {
@@ -669,12 +680,14 @@ function swept({ verts, tris }, cell) {
   return { verts: Float64Array.from(V), tris: Int32Array.from(T) };
 }
 
+const fills = (list) => list.some((n) => n.filled || n.shape === 'face' || (n.shapes && fills(n.shapes)));
+
 // One part's mesh in its own frame at a cell: {positions, normals (the shapes' own, for shading), notes}.
 export function makePart(part, cell) {
   const list = part.shapes.map((n) => compile(n, I));
   // Values past `far` are only bounds; a later blend wider than the gap would carry that to the surface.
   const f = nearby(list, cell), tol = Math.max(0.006, Math.min(0.03, cell * (part.detail === 'fine' ? 0.05 : 0.12)));
-  const positions = settle(simplify(sharpen(swept(surface(f, boxOf(list), cell), cell), f, cell), tol, f, 4 * cell), f, cell, tol);
+  const positions = settle(simplify(sharpen(swept(surface(f, boxOf(list), cell), cell, fills(part.shapes)), f, cell), tol, f, 4 * cell), f, cell, tol);
   const normals = shapeNormals(positions, f, cell);
   const notes = [];
   if (!positions.length) notes.push(`${part.name}: nothing is left of it (cut away, or its shapes don't overlap what they intersect).`);
@@ -1308,7 +1321,11 @@ const keyOf = (p, cell) => cell.toFixed(5) + JSON.stringify(p.shapes);
 
 // prefer: a finer detail to use where it's kept already (after a move or a brush stroke, the parts not changed come
 // back at once, at the detail they were). `whole`: every part came at `prefer`.
+// The data some library assets are made from, loaded once: before a recipe with one is resolved.
+export const needsFaces = (recipe) => /"asset":"people\/(head|hair|beard)"|"shape":"face"/.test(JSON.stringify(recipe));
+export const readyFor = async (recipe) => { if (needsFaces(recipe)) await loadFaces(); };
 export async function makeBuildAsync(recipe, detail, prefer = null) {
+  await readyFor(recipe);
   const { build, notes } = resolveBuild(recipe);
   const cell = cellFor(build, detail), fine = prefer ? cellFor(build, prefer) : 0;
   const cells = build.parts.map((p) => cellOf(p, cell, detail)), keys = build.parts.map((p, i) => keyOf(p, cells[i]));

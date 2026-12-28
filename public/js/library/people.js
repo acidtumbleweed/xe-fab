@@ -2,9 +2,33 @@
 // hands. All original forms, smooth and plain (no anatomical detail); children and teenagers always come dressed.
 
 import { AGES, ARMS, BUILDS, CLOTHES, FIGURES, HANDS, POSES, STYLES, bodyShapes, clothesShapes, footShapes, handShapes } from './body.js';
+import { BEARDS, HAIR, beardShapes, hairShapes } from './hair.js';
+import { CHEEKS, EARS, EYES, FACES, JAWS, MOODS, MOUTHS, NOSES, ORIGINS, TUNES, faceAt, headOf } from './face.js';
 
 const pick = (o) => o; // (a choice's names are its keys)
 const HAND_ABOUT = 'grip holds something round: put it on the "left hand"/"right hand" anchor';
+
+// Eyebrows: hairs lying along the brow, thicker in the middle. [thickness, height over the eye, arch, angle (inner end down)]
+export const BROWS = { none: { t: 0, h: 1, a: 0, n: 0 }, natural: { t: 1, h: 1, a: 1, n: 0 }, thin: { t: 0.6, h: 1.03, a: 1.2, n: 0 }, thick: { t: 1.5, h: 1, a: 0.8, n: 0.15 }, bushy: { t: 2.1, h: 1, a: 0.7, n: 0.2 }, arched: { t: 0.9, h: 1.05, a: 2, n: 0 }, straight: { t: 1.1, h: 0.98, a: 0.2, n: 0 } };
+export function headSet(p, size) { // a head's own settings, with what its size decides
+  const bold = p.bold ?? (size < 9 ? 1 : size < 14 ? 0.75 : size < 22 ? 0.4 : size < 32 ? 0.15 : 0);
+  return { years: p.years, figure: p.figure, origin: p.origin, weight: p.weight, face: p.face, eyes: p.eyes, nose: p.nose, mouth: p.mouth, ears: p.ears, jaw: p.jaw, cheeks: p.cheeks, expression: p.expression, tune: p.tune, bold, irises: p.irises && size >= 6 };
+}
+const headBelow = (ctx) => { if (ctx.of?.asset !== 'people/head') return null; const size = ctx.of.set.size ?? ctx.of.size ?? 30; return { size, set: headSet(ctx.of.set, size) }; };
+function browShapes(set, brow, s) {
+  if (!brow.t) return [];
+  const { eyes } = headOf(set), out = [], x = set.expression, th = 0.0105 * brow.t * (1 + 0.5 * set.bold);
+  for (const [i, { c, r }] of eyes.entries()) {
+    const side = i ? -1 : 1, name = i ? 'right' : 'left', X = Math.abs(c[0]), up = 0.03 * (x[`x-eyebrows-${name}-up`] || 0), inner = 0.035 * (x[`x-eyebrows-${name}-inner-up`] || 0) - 0.03 * (x[`x-eyebrows-${name}-down`] || 0), pts = [], N = 9;
+    for (let k = 0; k <= N; k++) {
+      const u = k / N, px = X * (0.4 + 1.2 * u), pz = c[2] + r * (1.12 * brow.h) + r * 0.36 * brow.a * Math.sin(Math.PI * Math.min(1, u * 0.86 + 0.06)) - r * 0.35 * u * u - r * brow.n * (1 - u) + up + inner * (1 - u) ** 1.5, y = faceAt(set, side * px, pz);
+      if (y !== null) pts.push([side * px, y + th * 0.15, pz, th * (0.55 + 0.75 * Math.sin(Math.PI * Math.min(1, 0.25 + u * 0.55))) * (u > 0.75 ? 1 - (u - 0.75) * 2.6 : 1)]);
+    }
+    const V = ([a, b, d]) => [a * s, b * s, d * s];
+    for (let k = 1; k < pts.length; k++) out.push({ name: `${i ? 'Right' : 'Left'} eyebrow`, shape: 'capsule', from: V(pts[k - 1]), to: V(pts[k]), r: Math.max(0.05, pts[k - 1][3] * s), r2: Math.max(0.05, pts[k][3] * s), blend: k === 1 ? 0.004 * s : 0.002 * s });
+  }
+  return out;
+}
 
 const bodySettings = {
   height: { about: 'from the soles to the crown of the head, standing', number: [15, 400], default: 100, unit: 'mm' },
@@ -19,6 +43,7 @@ const bodySettings = {
   look: { about: 'the head turned to its left', number: [-80, 80], default: 0, unit: 'degrees' }, nod: { about: 'the head down (- up)', number: [-45, 45], default: 0, unit: 'degrees' }, tilt: { about: 'the head toward its left shoulder', number: [-35, 35], default: 0, unit: 'degrees' },
   heads: { about: 'how many heads tall; fewer = a bigger head', number: [2.4, 9], default: null },
   bust: { about: 'feminine adults', number: [0, 1.4], default: 0.7 },
+  dressed: { about: 'a fitted top and shorts, under any clothes; children and teenagers always have them', flag: true, default: true },
   hands: { about: 'false to put on others', flag: true, default: true }, feet: { about: '', flag: true, default: true },
 };
 
@@ -29,6 +54,31 @@ export const people = {
       id: 'body', name: 'Body', group: 'Bodies', joins: true, about: 'a whole body without its head, standing on z = 0 facing -y (its left is +x), posed so its feet stand on the ground.',
       anchors: ['neck (the head goes here)', 'left hand', 'right hand (what a hand holds: +z = out past the thumb)', 'left wrist', 'right wrist', 'left shoulder', 'right shoulder', 'waist', 'hips', 'chest', 'back', 'left foot', 'right foot', 'ground'],
       settings: bodySettings, make: (p) => bodyShapes(p),
+    },
+    {
+      id: 'head', name: 'Head', group: 'Heads', joins: true, about: 'a realistic head and neck, its chin at 0 and its crown up +z, facing -y. On a body\'s neck anchor it takes the right size. Mix features ("almond 0.6 + hooded 0.4") and fine-tune to make someone of their own; never a real person\'s likeness.',
+      anchors: ['crown', 'forehead', 'left ear', 'right ear', 'left eye', 'right eye', 'nose', 'mouth', 'chin'],
+      settings: {
+        size: { about: 'chin to crown; from the body it is on', number: [3, 250], default: null, unit: 'mm' }, years: { about: 'its age', number: [5, 95], default: 30 }, figure: { about: '', choice: FIGURES, default: 'neutral', mix: true },
+        origin: { about: '', choice: ORIGINS, default: 'african + asian + european', mix: true }, weight: { about: 'thin to heavy', number: [-1, 1], default: 0 },
+        face: { about: 'its outline', choice: FACES, default: 'oval', mix: true }, eyes: { about: '', choice: EYES, default: 'natural', mix: true }, nose: { about: '', choice: NOSES, default: 'natural', mix: true }, mouth: { about: '', choice: MOUTHS, default: 'natural', mix: true },
+        ears: { about: '', choice: EARS, default: 'human', mix: true }, jaw: { about: '', choice: JAWS, default: 'natural', mix: true }, cheeks: { about: '', choice: CHEEKS, default: 'natural', mix: true }, eyebrows: { about: '', choice: BROWS, default: 'natural', mix: true }, expression: { about: '', choice: MOODS, default: 'neutral', mix: true },
+        tune: { about: 'finer than the choices', amounts: TUNES, default: null }, bold: { about: 'features cut deeper, to read when small; set by the size', number: [0, 1.5], default: null }, irises: { about: 'irises and pupils carved', flag: true, default: true },
+      },
+      make: (p, ctx) => {
+        const s = p.size ?? ctx.size ?? 30, set = headSet(p, s), { eyes } = headOf(set), at = (x, z) => { const y = faceAt(set, x, z); return { at: [x * s, (y ?? 0) * s, z * s], size: s }; }, eye = (e) => ({ at: [e.c[0] * s, (e.c[1] - e.r) * s, e.c[2] * s], size: e.r * 2 * s }), z = eyes[0].c[2];
+        return { shapes: [{ name: 'Head', shape: 'face', size: s, set }, ...browShapes(set, p.eyebrows, s)], anchors: { crown: { at: [0, 0, s], size: s }, forehead: at(0, z + 0.22), 'left ear': { at: [0.38 * s, -0.02 * s, z * s], size: s }, 'right ear': { at: [-0.38 * s, -0.02 * s, z * s], size: s }, 'left eye': eye(eyes[0]), 'right eye': eye(eyes[1]), nose: at(0, z - 0.17), mouth: at(0, z - 0.3), chin: at(0, 0.05) } };
+      },
+    },
+    {
+      id: 'hair', name: 'Hair', group: 'Hair', of: 'head', about: 'hair grown on a head, in sculpted locks. A part of its own for another colour, or in the head\'s part.',
+      settings: { style: { about: '', choice: HAIR, default: 'short', mix: true }, length: { about: 'times the style\'s', number: [0.3, 2.5], default: 1 }, volume: { about: 'times the style\'s', number: [0, 3], default: 1 }, parting: { about: 'to its left (- right)', number: [-1, 1], default: 0.3 }, seed: { about: 'other locks of the same style', number: [1, 99], default: 1 } },
+      make: (p, ctx) => { const h = headBelow(ctx); return h ? { shapes: hairShapes(h.set, { ...p.style, length: p.style.length * p.length, tail: p.style.tail * p.length, braid: p.style.braid * p.length, volume: p.style.volume * p.volume }, h.size, { seed: p.seed, parting: p.parting }) } : { shapes: [], notes: ['hair goes "of" a people/head.'] }; },
+    },
+    {
+      id: 'beard', name: 'Beard', group: 'Hair', of: 'head', about: 'a beard or moustache grown on a head.',
+      settings: { style: { about: '', choice: BEARDS, default: 'full', mix: true }, length: { about: 'times the style\'s', number: [0.3, 2.5], default: 1 }, seed: { about: '', number: [1, 99], default: 1 } },
+      make: (p, ctx) => { const h = headBelow(ctx); return h ? { shapes: beardShapes(h.set, { ...p.style, chin: p.style.chin * p.length, cheek: p.style.cheek * p.length, lip: p.style.lip * Math.sqrt(p.length) }, h.size, { seed: p.seed }) } : { shapes: [], notes: ['a beard goes "of" a people/head.'] }; },
     },
     {
       id: 'clothes', name: 'Clothes', group: 'Clothes', joins: true, of: 'body', about: 'clothes made on a body in its pose: a layer a little outside its skin.',
