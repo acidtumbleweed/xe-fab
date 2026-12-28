@@ -2,6 +2,7 @@
 // it changed, and the recipe itself as JSON to copy or edit (the same JSON the assistant reads and writes).
 
 import { el } from './dom.js';
+import { assetOf } from './library/index.js';
 
 const OPS = { cut: 'cut away', intersect: 'kept only where it overlaps' };
 
@@ -10,8 +11,14 @@ export function recipePanel({ onChange }) {
   const state = el('span', { class: 'muted small', 'aria-live': 'polite' });
   let build = null;
 
+  // A piece of the library: what it is, and what was chosen for it ("Hat: wide hat", "Clothes: shirt, belt").
+  function ofLibrary(n) {
+    const asset = assetOf(n.asset), said = Object.entries(n.set || {}).filter(([k]) => ['style', 'pose', 'wear', 'ground'].includes(k)).map(([, v]) => (Array.isArray(v) ? v.join(', ') : typeof v === 'string' ? v : Object.keys(v || {}).join(' and ')));
+    return (asset?.name || n.asset) + (said.length ? ': ' + said.join('; ') : '');
+  }
+
   function line(n) {
-    const bits = [n.shape];
+    const bits = [n.shape === 'asset' ? ofLibrary(n) : n.shape];
     if (n.op) bits.push(OPS[n.op]);
     if (n.blend) bits.push(`blended ${n.blend} mm`);
     if (n.mirror) bits.push(`mirrored in ${n.mirror}`);

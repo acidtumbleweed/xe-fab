@@ -805,8 +805,11 @@ function widest(list) {
 }
 
 // A checked part's signed distance at a point of the build (negative inside; its at and turn applied), for checks.
-export function distanceOf(part) {
-  const list = (resolveBuild({ parts: [part] }).build.parts[0]?.shapes || []).map((n) => compile(n, own(part)));
+// cell: as made on that grid (folds seated on the cloth, grain finer than the grid left out), to check a mesh against.
+export function distanceOf(part, cell = 0) {
+  const shapes = resolveBuild({ parts: [part] }).build.parts[0]?.shapes || [];
+  gridCell = cell;
+  let list; try { list = shapes.map((n) => compile(n, own(part))); } finally { gridCell = 0; }
   return (x, y, z) => fold(list, x, y, z, Infinity);
 }
 

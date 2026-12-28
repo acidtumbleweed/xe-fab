@@ -795,11 +795,11 @@ test('library: a staff held up stands upright, down to the ground', async () => 
   }
 });
 test('library: hair stays inside the hat over it', async () => {
-  for (const hat of ['wizard hat', 'wide hat', 'knit cap', 'open helmet']) for (const style of ['long', 'curly', 'ponytail']) {
-    const { build } = await resolved([{ name: 'S', shapes: [asset('Head', 'people/head', { set: { size: 14, years: 74, figure: 'masculine' } })] }, { name: 'R', shapes: [asset('R', 'people/hair', { of: 'Head', set: { style } })] }, { name: 'W', shapes: [asset('W', 'people/headwear', { of: 'Head', set: { style: hat } })] }]);
+  for (const [size, figure] of [[14, 'masculine'], [4.3, 'feminine']]) for (const hat of ['wizard hat', 'wide hat', 'knit cap', 'open helmet']) for (const style of ['long', 'curly', 'ponytail']) {
+    const { build } = await resolved([{ name: 'S', shapes: [asset('Head', 'people/head', { set: { size, figure } })] }, { name: 'R', shapes: [asset('R', 'people/hair', { of: 'Head', set: { style } })] }, { name: 'W', shapes: [asset('W', 'people/headwear', { of: 'Head', set: { style: hat } })] }]);
     const f = distanceOf(build.parts[2]), eye = 0.62; let most = 0;
-    for (const [x, y, z, r] of pathPoints(build.parts[1].shapes)) if (z / 14 > eye + 0.2) most = Math.max(most, f(x, y, z) + r);
-    assert.ok(most < 0.15, `${style} under a ${hat}: ${most.toFixed(2)} mm outside`);
+    for (const [x, y, z, r] of pathPoints(build.parts[1].shapes)) if (z / size > eye + 0.2) most = Math.max(most, f(x, y, z) + r);
+    assert.ok(most < 0.15, `${style} under a ${hat}, head ${size} mm: ${most.toFixed(2)} mm outside`);
   }
 });
 test('library: a cloak is one piece and reaches the shoulders, however far they lean', async () => {

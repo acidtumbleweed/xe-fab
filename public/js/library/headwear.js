@@ -10,6 +10,8 @@ const girth = (z) => { let i = 0; while (i < OUT.length - 2 && z > OUT[i + 1][0]
 
 // The crowns of the pointed and the wide hat: [over the brim, back, how much of the brim's opening, to its left].
 const CROWNS = { 'wizard hat': [[-0.02, 0.005, 1, 0], [0.1, 0, 0.98, 0], [0.35, 0.02, 0.8, 0.01], [0.6, 0.06, 0.56, 0.03], [0.82, 0.13, 0.37, 0.05], [1.0, 0.24, 0.24, 0.07], [1.12, 0.38, 0.13, 0.08], [1.17, 0.5, 0.05, 0.08]], 'wide hat': [[-0.02, 0, 1, 0], [0.12, 0, 0.98, 0], [0.27, 0, 0.9, 0], [0.36, 0, 0.72, 0], [0.39, 0, 0.4, 0]] };
+// As tall as the head under it needs, however low its eyes are set.
+const crownOf = (style, z0, room) => { const c = CROWNS[style], tall = max(1, (1.06 + room - z0) / c[c.length - 1][0]); return c.map(([z, ...q]) => [z > 0 ? z * tall : z, ...q]); };
 export const HEADWEAR = Object.fromEntries(['hood', 'wizard hat', 'wide hat', 'feathered cap', 'knit cap', 'headscarf', 'headband', 'circlet', 'crown', 'open helmet', 'nose helmet', 'full helmet', 'horned helmet', 'glasses', 'goggles', 'eye patch'].map((n) => [n, 1]));
 
 // What a hat covers, for the hair under it: from `rim` up (tilted like the hat), and how far off the head there is room.
@@ -19,14 +21,14 @@ export function coverOf(set, style, room) {
   if (!from) return null;
   const t = (from[1] * PI) / 180;
   if (style === 'full helmet') room = Math.min(room, 0.035);
-  const crown = CROWNS[style], z0 = ez + 0.21, g = girth(z0);
+  const z0 = ez + 0.21, g = girth(z0), crown = CROWNS[style] && crownOf(style, z0, room), top = crown ? z0 + crown[crown.length - 1][0] - 0.02 : 1 + room;
   // How much of the opening a crown leaves at a height.
   const left = (z) => { let i = 0; while (i < crown.length - 2 && z - z0 > crown[i + 1][0]) i++; const a = crown[i], b = crown[i + 1]; return lerp(a[2], b[2], max(0, Math.min(1, (z - z0 - a[0]) / (b[0] - a[0])))); };
   const height = (p) => cos(t) * p[2] - sin(t) * p[1] + (t ? 0.02 : 0);
   return {
     rim: from[0], room, under: (p) => height(p) > from[0] - 0.05,
     // Drawn in level with the hat's own inside (a head can be bigger there than the outline hats are made on).
-    inside: (p, r) => { const z = height(p), e = girth(Math.min(1, max(0.35, z))), k = crown ? left(z) : 1, [a, f, b] = e.map((v, i) => Math.min(v + room, crown ? (g[i] + room + 0.03) * k - 0.02 : 9) - r - 0.006), shift = t ? sin(t) * (p[2] + 0.02) : 0, y = cos(t) * p[1] + shift - MID, q = Math.hypot(p[0] / max(0.02, a), y / max(0.02, y < 0 ? f : b)); return q > 1 ? [p[0] / q, (MID + y / q - shift) / cos(t), p[2]] : p; }, // (in the hat's own lean)
+    inside: (p0, r) => { const over = height(p0) + r + 0.006 - top, p = over > 0 ? [p0[0], p0[1], p0[2] - over] : p0, z = height(p), e = girth(Math.min(1, max(0.35, z))), k = crown ? left(z) : 1, [a, f, b] = e.map((v, i) => Math.min(v + room, crown ? (g[i] + room + 0.03) * k - 0.02 : 9) - r - 0.006), shift = t ? sin(t) * (p[2] + 0.02) : 0, y = cos(t) * p[1] + shift - MID, q = Math.hypot(p[0] / max(0.02, a), y / max(0.02, y < 0 ? f : b)); return q > 1 ? [p[0] / q, (MID + y / q - shift) / cos(t), p[2]] : p; }, // (in the hat's own lean)
   };
 }
 
@@ -52,10 +54,10 @@ export function headwearShapes(set, style, s, { room = 0.05, seed = 1, folds = 1
     out.push({ name: 'Hood edge', shape: 'stroke', r: v(0.026), points: brim.map((p) => V([p[0], -0.44 + 0.13 * Math.abs(p[2] - 0.5), p[2]])), blend: v(0.03) });
   } else if (style === 'wizard hat' || style === 'wide hat') {
     const wiz = style === 'wizard hat', z0 = ez + 0.21, B = wiz ? 0.78 : 0.86;
-    const tip = CROWNS[style].map(([z, ...q]) => [z0 + z, ...q]), g = girth(z0);
+    const tip = crownOf(style, z0, room).map(([z, ...q]) => [z0 + z, ...q]), g = girth(z0);
     const creases = wiz ? [0, 1, 2, 3, 4].map((i) => { const q = tip[2 + Math.min(3, i)], a0 = wave(i, 2) * PI; return [...Array(8)].map((_, j) => { const u = j / 7, a = a0 + 2.6 * u, w = q[2] * (g[0] + room); return [q[3] + cos(a) * w, MID + q[1] + sin(a) * w * 1.15, q[0] + 0.07 * wave(i) * cos(a * 1.3), 0.034 * sin(PI * (0.12 + 0.76 * u))]; }); }) : [];
     out.push({ name: 'Hat', shape: 'group', turn: [wiz ? -7 : -4, 0, 0], at: V([0, 0, -0.02]), shapes: [
-      loft('Brim', [[-0.028, 0.93, 0], [0, 1, 0], [0.03, 0.93, 0], [0.06, 0.6, 0]].map(([z, q]) => ({ at: V([0, MID, z0 + z * max(1, th / 0.035)]), size: V([B * q, B * 1.06 * q, B * 1.06 * q]) }))),
+      loft('Brim', [[-0.028, 0.93, 0], [0, 1, 0], [0.03, 0.93, 0], [0.06, 0.6, 0]].map(([z, q]) => ({ at: V([0, MID, z0 + z * max(1, th / 0.062)]), size: V([B * q, B * 1.06 * q, B * 1.06 * q]) }))),
       loft('Crown', tip.map(([z, y, q, x]) => ({ at: V([x, MID + y, z]), size: V([(g[0] + room + 0.03) * q, (g[1] + room + 0.03) * q, (g[2] + room + 0.03) * q]) })), { blend: v(0.05) }), { name: 'Hatband', ...loft('Hatband', [0.05, 0.13].map((d) => ({ at: V([0, MID, z0 + d]), size: V(g.map((q) => (q + room + 0.03) * (wiz ? 1.005 - d * 0.35 : 0.99) + 0.03)) })), { round: v(0.012) }) }] });
     if (creases.length) out[out.length - 1].shapes[1] = { name: 'Crown', shape: 'group', blend: v(0.05), relief: cloth(creases, 0.05, 0.03), shapes: [{ ...out[out.length - 1].shapes[1], blend: 0 }] };
   } else if (style === 'feathered cap') {

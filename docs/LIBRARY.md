@@ -33,15 +33,21 @@ photorealistic in form.
 
 ## Next
 
-1. Skin tones by name; long hair opens at the sides of the back, and some comes through a hat's brim; hairlines a little
-   toothed.
-2. Clothes: the cloak doesn't reach the shoulders when the body leans far ahead; a staff has to be turned by hand to
-   stand upright. Every garment is made in every pose by the tests, but only some have been looked at.
-3. Speed: a part with a head or plate armour takes about 20 to 40 s.
-4. Print checks at the sizes people order (28 to 32 mm, 75 mm, 150 mm): nothing thinner than a service takes.
-5. Give the assistant the library (`libraryGuide()` in its context, `src/Assistant.php`), then try an elf for a tabletop game.
-6. A Library browser in the app: packs, pictures, settings, Add.
-7. Tests for the library; README and CLAUDE.md.
+1. Give the assistant the library (`libraryGuide()` in its context, `src/Assistant.php`), then try an elf for a tabletop game.
+2. A Library browser in the app: packs, pictures, settings, Add. Then a person's own pieces and packs, as plain data.
+3. Skin tones by name; long hair opens at the sides of the back; hairlines a little toothed.
+4. Speed: a head or plate armour still takes about 15 s at normal detail (it was 20 to 40). Hair is next.
+5. Fingers are 0.5 to 0.8 mm thick on a 32 mm figure: fine for resin, thin for other ways to print.
+6. README and CLAUDE.md.
+
+## Checked in the app and at real sizes
+
+- Opened, listed, exported (3MF, every part closed) in the app itself. On a four-core machine without a graphics card:
+  a first look after about 10 s, a whole draft after 15 to 20 s, normal detail after 25 s or more.
+- At 32 and 75 mm the whole figure (all parts together) was measured from its outer surface inward: next to nothing is
+  under 0.5 mm but the lantern's wires and the thinnest edges.
+- `distanceOf(part, cell)`: give the cell when checking a mesh, or folds aren't where the mesh has them.
+- A loft's distances outside it run short (about half, round the hips): a layer lands further out than its number.
 
 ## Cloth, plate, hats, props
 
@@ -52,6 +58,10 @@ photorealistic in form.
 - Garments in different parts know each other (`worn`): a belt goes over whatever is under it.
 - `headwear.js`: hats, hoods, helmets, crowns, glasses, fitted to a head. `props.js`: things to hold and carry, bases,
   scenery. Held things are made in life size and scaled by the hand.
+- Hair asks what hat is over it (`coverOf`) and stays inside; a crown is as tall as the head under it needs.
+- `hold up` turns the wrist until what's held is upright; the hand's anchor then has `ground`, and a staff reaches it.
+- Cloaks and capes: a yoke grown on the shoulders, and a hanging part that clears the back and the skirt under it. Skirts
+  widen until the knees are inside in every pose.
 - A `grip` hand closes round `grip_holds` mm (0.3 mm to spare); `grip_ajar` leaves a way in from the side.
 - Weapons: none as a piece of its own, at any size, with or without a hand on it (a test looks at the names). A whole
   figure may have a simple miniature one moulded on, as `Assistant::WEAPONS` says; keep that text whole.
