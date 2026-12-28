@@ -32,7 +32,7 @@ export const FOLK = {
   human: { heads: 1, leg: 0, limb: 1, wide: 1, hand: 1, arm: 1, foot: 1, m: 0, f: 0, stoop: 0 }, elf: { heads: 1.04, leg: 0.014, limb: 0.9, wide: 0.93, hand: 1, arm: 1.02, foot: 1, m: 0, f: -0.15, stoop: 0 },
   dwarf: { heads: 0.7, leg: -0.105, limb: 1.3, wide: 1.36, hand: 1.2, arm: 1, foot: 1.1, m: 0.35, f: 0.25, stoop: 0 }, halfling: { heads: 0.74, leg: -0.045, limb: 1.06, wide: 1.1, hand: 1, arm: 0.98, foot: 1.25, m: 0, f: 0.3, stoop: 0 },
   gnome: { heads: 0.62, leg: -0.075, limb: 1.04, wide: 1.06, hand: 1.05, arm: 1, foot: 1.1, m: 0, f: 0.1, stoop: 0 }, goblin: { heads: 0.66, leg: -0.035, limb: 0.84, wide: 0.95, hand: 1.35, arm: 1.2, foot: 1.3, m: 0.1, f: -0.4, stoop: 0.8 },
-  orc: { heads: 0.98, leg: -0.018, limb: 1.2, wide: 1.18, hand: 1.15, arm: 1.08, foot: 1.05, m: 0.6, f: 0, stoop: 0.35 }, ogre: { heads: 1.2, leg: -0.055, limb: 1.25, wide: 1.3, hand: 1.12, arm: 1.1, foot: 1.1, m: 0.3, f: 0.7, stoop: 0.3 },
+  orc: { heads: 0.98, leg: -0.018, limb: 1.2, wide: 1.18, hand: 1.15, arm: 1.08, foot: 1.05, m: 0.6, f: 0, stoop: 0.35 }, ogre: { heads: 0.9, leg: -0.055, limb: 1.25, wide: 1.3, hand: 1.12, arm: 1.1, foot: 1.1, m: 0.3, f: 0.7, stoop: 0.3 },
   giant: { heads: 1.18, leg: 0.005, limb: 1.1, wide: 1.08, hand: 1.05, arm: 1.03, foot: 1.05, m: 0.3, f: 0, stoop: 0 },
 };
 // For how it will be seen: a miniature needs a bigger head and hands and thicker limbs to read (and survive).
@@ -150,15 +150,15 @@ function forms(sk) {
   const { D } = sk, k = (v) => v * D.B, S = D.S, m = D.m, f = D.f, mp = Math.max(0, m), fp = Math.max(0, f), old = D.old, y = D.young;
   const L = D.limb, slim = Math.min(0, m) * 0.13 + Math.min(0, f) * 0.1;
   const R = (v, extra = 0, least = 0.8) => Math.max(D.thin * least, k(v) * L * (1 + slim + extra));
-  const hips = D.wide * k(lerp(0.094, 0.108, S)) * (1 + 0.16 * f + 0.05 * D.b + 0.03 * m) * lerp(1, 0.95, y), waist = D.wide * k(lerp(0.086, 0.073, S)) * (1 + 0.05 * m + 0.05 * D.b + (f > 0 ? 0.42 : 0.14) * f) * lerp(1, 1.09, y), rib = D.wide * k(lerp(0.104, 0.089, S)) * (1 + 0.1 * m + 0.09 * D.b + 0.13 * f) * lerp(1, 0.94, y);
-  const thick = 1 + 0.08 * m + 0.14 * f + (L - 1) * 0.35 + (D.wide - 1) * 0.35, F = (v) => k(v) * thick, belly = k(0.042) * fp, C = D.chest;
+  const hips = D.wide * k(lerp(0.094, 0.108, S)) * (1 + (f > 0 ? 0.23 : 0.16) * f + 0.05 * D.b + 0.03 * m) * lerp(1, 0.95, y), waist = D.wide * k(lerp(0.086, 0.073, S)) * (1 + 0.05 * m + 0.05 * D.b + (f > 0 ? 0.33 : 0.14) * f) * lerp(1, 1.09, y), rib = D.wide * k(lerp(0.104, 0.089, S)) * (1 + 0.1 * m + 0.09 * D.b + 0.13 * f) * lerp(1, 0.94, y);
+  const thick = 1 + 0.08 * m + 0.14 * f + (L - 1) * 0.35 + (D.wide - 1) * 0.35, F = (v) => k(v) * thick, belly = k(0.042) * fp, C = D.chest, deep = clamp((thick - 1) * 3, 0, 1); // (a deep chest slopes back sooner)
   const trunk = [
     { name: 'Hips', m: sk.pelvis, round: k(0.012), rows: [
-      [k(-0.05), hips * 0.4, F(0.03), F(0.046)], [k(-0.03), hips * 0.76, F(0.044), F(0.063)], [k(-0.004), hips * 0.98, F(0.052), F(lerp(0.066, 0.073, S))], [k(0.026), hips, F(0.052) + belly * 0.4, F(lerp(0.063, 0.07, S))],
-      [k(0.062), lerp(hips, waist, 0.45), F(0.05) + belly * 0.9, F(0.055)], [D.waist * 0.84, waist * 1.01, F(0.0475) + belly, F(0.046)], [D.waist * 1.12, waist * 0.9, F(0.041) + belly * 0.9, F(0.04)], [D.waist * 1.4, waist * 0.6, F(0.026), F(0.027)]] },
+      [k(-0.05), hips * 0.4, F(0.03), F(0.046)], [k(-0.03), hips * 0.76, F(0.044), F(0.063)], [k(-0.004), hips * 0.98, F(0.052), F(lerp(0.066, 0.073, S))], [k(0.026), hips, F(0.052) + belly * 0.25, F(lerp(0.063, 0.07, S))],
+      [k(0.062), lerp(hips, waist, 0.45), F(0.05) + belly * 0.5, F(0.055)], [D.waist * 0.84, waist * 1.01, F(0.0475) + belly * 0.6, F(0.046)], [D.waist * 1.12, waist * 0.9, F(0.041) + belly * 0.5, F(0.04)], [D.waist * 1.4, waist * 0.6, F(0.026), F(0.027)]] },
     { name: 'Chest', m: sk.chest, round: k(0.012), rows: [ // (its low end tucked into the hips', as theirs is into it, so the two make one waist)
-      [-D.waist * 0.4, waist * 0.6, F(0.026), F(0.027)], [-D.waist * 0.12, waist * 0.9, F(0.041) + belly * 0.9, F(0.04)], [C * 0.12, waist * 1.01, F(0.0485) + belly * 0.9, F(0.0455)], [C * 0.36, lerp(waist, rib, 0.55), F(0.055) + belly * 0.45, F(0.052)], [C * 0.6, rib, F(lerp(0.062, 0.057, S)), F(0.06)],
-      [C * 0.76, rib * 1.04, F(lerp(0.0595, 0.053, S)), F(0.062) + k(0.006) * old], [C * 0.88, rib * 0.97, F(lerp(0.054, 0.049, S)), F(0.058) + k(0.008) * old], [C * 0.97, rib * 0.74, F(0.044), F(0.05) + k(0.006) * old], [C * 1.05, k(0.046), F(0.033), F(0.038)], [C * 1.14, k(0.028), F(0.02), F(0.028)]] },
+      [-D.waist * 0.4, waist * 0.6, F(0.026), F(0.027)], [-D.waist * 0.12, waist * 0.9, F(0.041) + belly * 0.5, F(0.04)], [C * 0.12, waist * 1.01, F(0.0485) + belly * 0.6, F(0.0455)], [C * 0.36, lerp(waist, rib, 0.55), F(0.055) + belly * 0.4, F(0.052)], [C * 0.6, rib, F(lerp(0.062, 0.057, S)), F(0.06)],
+      [C * 0.75, rib * 1.02, F(lerp(0.0585, 0.0525, S)) * (1 - 0.07 * deep), F(0.062) + k(0.006) * old], [C * 0.86, rib * 0.91, F(lerp(0.0515, 0.0475, S)) * (1 - 0.14 * deep), F(0.058) * (1 - 0.06 * deep) + k(0.008) * old], [C * 0.96, rib * 0.7, F(0.0425) * (1 - 0.18 * deep), F(0.05) * (1 - 0.1 * deep) + k(0.006) * old], [C * 1.05, k(0.046), F(0.033) * (1 - 0.16 * deep), F(0.038)], [C * 1.14, k(0.028), F(0.02), F(0.028)]] },
   ];
   const arm = { up: 0.0255 + 0.0015 * (1 - S), mid: 0.0258 };
   const limbs = [];
@@ -273,6 +273,7 @@ function core(sk, F, set, some = { neck: true, arm: 0, fore: 0, thigh: 0, shin: 
   shapes.push(loft(F.trunk[0]), loft(F.trunk[1], { blend: k(0.05) }));
   const seat = both([{ name: 'Left seat', shape: 'ellipsoid', size: [k(0.05) * (1 + 0.15 * D.f), k(0.046) * (1 + 0.12 * D.f + 0.1 * mp) * lerp(0.92, 1.05, S), k(0.05)], at: [D.hip * 0.86, k(lerp(0.03, 0.036, S)), k(-0.016)], blend: k(0.025) }]).map((n) => ({ name: n.name, shape: 'group', m: sk.pelvis, blend: n.blend, shapes: [{ ...n, blend: 0 }] }));
   shapes.push(...seat);
+  if (D.f > 0.15) { const y = k(0.018), far = F.F(0.0485) + F.belly * 1.2 - y; shapes.push({ name: 'Belly', shape: 'group', m: sk.pelvis, blend: k(0.045), shapes: [{ name: 'Belly', shape: 'ellipsoid', size: [F.waist * 0.86, far, k(0.092)], at: [0, -y, D.waist * 0.72] }] }); } // hangs ahead, over the belt
   const onChest = [], C = D.chest;
   if (S > 0.6 && D.young < 0.4 && set.bust > 0) { const q = 0.55 + 0.45 * set.bust, r = 1 + 0.18 * D.f; onChest.push({ name: 'Bust bridge', shape: 'ellipsoid', size: [k(0.026), k(0.017), k(0.03)], at: [0, -k(0.036), C * 0.62], blend: k(0.03) }, ...both([{ name: 'Left bust', shape: 'ellipsoid', size: [k(0.0365) * q * r, k(0.035) * q * r, k(0.04) * q * r], at: [k(0.038), -k(0.033 + 0.006 * q), C * 0.6 - k(0.006) * D.old], turn: [-14, 0, 0], blend: k(0.036) }])); }
   else if (mp > 0.2) onChest.push(...both([{ name: 'Left pec', shape: 'ellipsoid', size: [k(0.05), k(0.013 + 0.007 * mp), k(0.037)], at: [k(0.043), -k(0.052), C * 0.7], turn: [-12, 0, -10], blend: k(0.026) }]));

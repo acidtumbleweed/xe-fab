@@ -865,6 +865,25 @@ test("library: the head's neck runs into the body's without a step, whoever it i
     assert.ok(worst < 0.012, `${JSON.stringify(set)}: in by ${worst.toFixed(3)} of a head at once`);
   }
 });
+test('library: the hairline is one even line, not teeth', async () => {
+  for (const style of ['ponytail', 'swept back', 'short']) {
+    const { build } = await resolved([{ name: 'A', shapes: [asset('Head', 'people/head', { set: { size: 30 } })] }, { name: 'B', shapes: [asset('Hair', 'people/hair', { of: 'Head', set: { style } })] }]);
+    const skin = distanceOf(build.parts[0], 0.3), hair = distanceOf(build.parts[1], 0.3), low = [];
+    // Round the forehead and temples: how far down the hair comes there, on the skin.
+    for (let a = -0.85; a <= 0.85; a += 0.05) { let z = 27; for (; z > 12; z -= 0.1) { let y = 14; while (y > 0 && skin(Math.sin(a) * y, 0.9 - Math.cos(a) * y, z) > 0) y -= 0.1; if (hair(Math.sin(a) * (y + 0.12), 0.9 - Math.cos(a) * (y + 0.12), z) > 0) break; } low.push(z); }
+    const jag = low.slice(1, -1).map((z, i) => Math.abs(z - (low[i] + low[i + 2]) / 2)).reduce((n, v, _, l) => n + v / l.length, 0);
+    assert.ok(jag < 0.3, `${style}: ${jag.toFixed(2)} mm up and down on a 30 mm head`); if (process.env.SHOW) console.log(style, jag);
+  }
+});
+test("library: a big body has a belly that hangs ahead, not a tyre; an ogre's head goes with him", async () => {
+  const of = async (set) => { const { build } = await resolved([{ name: 'A', shapes: [body({ height: 100, pose: 'stand', figure: 'masculine', ...set })] }]), f = distanceOf(build.parts[0], 0.3); return (z) => { const out = (dx, dy) => { let r = 0; for (let q = 0; q < 24; q += 0.1) if (f(dx * q, dy * q, z) < 0) r = q; return r; }; return { ahead: out(0, -1), side: out(1, 0) }; }; };
+  const slim = await of({}), big = await of({ build: 'heavy' });
+  assert.ok(big(58).ahead - slim(58).ahead > 3); assert.ok(big(58).ahead - slim(58).ahead > 1.1 * (big(58).side - slim(58).side));
+  const ahead = [...Array(15)].map((_, i) => big(52 + i).ahead), sharp = Math.max(...ahead.slice(1, -1).map((v, i) => v - (ahead[i] + ahead[i + 2]) / 2));
+  assert.ok(sharp < 0.3, `it comes to an edge: ${sharp}`);
+  const { build } = await resolved([{ name: 'A', shapes: [body({ height: 100, folk: 'ogre' }), asset('Head', 'people/head', { on: 'Body/neck' })] }]); let size = 0; JSON.stringify(build, (k, v) => { if (v?.shape === 'face') size = v.size; return v; });
+  assert.ok(size > 13.5, `${size}`);
+});
 test('library: folds are round everywhere: no crease along them, at their ends or where they meet', () => {
   const line = (y, r) => [...Array(9)].map((_, i) => [i - 4, y + 0.3 * Math.sin(i), 0, r * (0.25 + 0.75 * Math.sin((Math.PI * i) / 8))]);
   const { f, most } = reliefOf([{ kind: 'folds', paths: [line(0, 1), line(1.9, 0.7), line(-0.8, 0.5)], ease: 0.5, r: 1, depth: 0.6 }]), h = 0.1; // (about a third of a grid cell for folds this size)

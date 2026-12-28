@@ -37,7 +37,7 @@ photorealistic in form.
    piece.
 2. More pieces: animal companions, a rolled map, a counter, a hanging sign, greying hair, tusks, hats for children. Try
    the assistant again with xe-agent itself.
-3. Skin tones by name; long hair opens at the sides of the back; hairlines a little toothed.
+3. Skin tones by name; long hair opens at the sides of the back.
 4. Speed: a head or plate armour still takes about 15 s at normal detail (it was 20 to 40). Hair is next.
 5. Fingers are 0.5 to 0.8 mm thick on a 32 mm figure: fine for resin, thin for other ways to print.
 6. README.
@@ -88,6 +88,10 @@ photorealistic in form.
 
 - `relief.js`: what a layer's surface does on top of its shape: folds, hems, stitches, weave, leather, mail, scales,
   quilting, fur, dents. `cloth.js` says where folds run on a posed body; sculpt.js sets them on the garment's surface.
+- Hair (hair.js): rows lying flat on the scalp up from the hairline first, so the edge is one line and no skin shows
+  between locks; then a row of locks along that edge and locks all over, each rising out of the skin. Blunt starts showed
+  as teeth. `puff` is a round mass with small curls on it (afro).
+- Fat (`f`) is a belly of its own that hangs ahead (`core`), and hips as wide as the waist; not a wider waist.
 - The neck: a head has its own down to a cut (`EDGE` in face.js). On a body it goes on below that (`goesDown`), the way
   the anchor's `down` says, thinner and thinner into the body's neck, which is as wide as a real one (0.20-0.23 heads)
   and just inside it. Keep the two in step: a body's neck thinner than the head's showed as a ring.
