@@ -493,6 +493,7 @@ async function openProject(id) {
   modelEdits = { edits: [], problems: [], notes: [] };
   editRun++;
   buildRun++;
+  busy(''); // the last project's making, if it was still going, no longer says when it's done
   buildNotes = [];
   if (p.kind === 'case') {
     partsList.clear();

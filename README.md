@@ -9,8 +9,9 @@ It's a [phpxe-desktop](https://github.com/acidtumbleweed/phpxe-desktop) app: PHP
 no build step for the scripts. The geometry (solid booleans, STL, 3MF, OBJ, zip) is all in `public/js`; STEP files are
 read by OpenCASCADE (`public/vendor/occt`, below).
 
-![A Raspberry Pi 4 case, closed, with the board inside](docs/screenshots/design.png)
-![The same case laid out for the print bed, with its order](docs/screenshots/print-bed.png)
+![The fashion doll preset, in 14 parts on ball joints](docs/screenshots/doll.jpg)
+![A Raspberry Pi 4 case, open, with the board inside](docs/screenshots/design.jpg)
+![The same case laid out for the print bed, with its order](docs/screenshots/print-bed.jpg)
 
 ```bash
 composer install
