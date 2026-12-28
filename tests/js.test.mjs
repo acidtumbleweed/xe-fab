@@ -768,9 +768,10 @@ test('library: every garment follows every pose', () => {
   assert.equal(new Set(made).size, Object.keys(POSES).length); // each its own
 });
 test('library: clothes in parts of their own know what else is worn', async () => {
-  const belt = asset('Belt', 'people/clothes', { of: 'Body', set: { wear: ['belt'] } }), over = async (wear) => { const { build } = await resolved([{ name: 'A', shapes: [body()] }, { name: 'B', shapes: [asset('W', 'people/clothes', { of: 'Body', set: { wear } })] }, { name: 'C', shapes: [belt] }]); let g = 0; JSON.stringify(build.parts[2], (k, v) => { if (k === 'grow') g = Math.max(g, v); return v; }); return g; };
+  const over = async (wear, on = 'belt') => { const belt = asset('Belt', 'people/clothes', { of: 'Body', set: { wear: [on] } }); const { build } = await resolved([{ name: 'A', shapes: [body()] }, { name: 'B', shapes: [asset('W', 'people/clothes', { of: 'Body', set: { wear } })] }, { name: 'C', shapes: [belt] }]); let g = 0; JSON.stringify(build.parts[2], (k, v) => { if (k === 'grow') g = Math.max(g, v); return v; }); return g; };
   assert.ok(await over(['tunic']) > await over(['trousers']));
   assert.ok(await over(['breastplate']) > await over(['tunic']));
+  assert.ok(await over(['robe'], 'vest') > await over(['shirt'], 'vest')); // (a robe once came through the vest over it)
 });
 test('library: necklaces hang on what is worn, in any pose', async () => {
   for (const [pose, wear] of [['stand', ['tunic', 'belt']], ['cast', ['robe', 'wide sleeves']], ['crouch', ['shirt', 'vest', 'trousers']], ['kneel', ['shirt', 'long coat']]]) {
