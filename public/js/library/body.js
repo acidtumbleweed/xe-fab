@@ -1,0 +1,348 @@
+// People, below the head: a skeleton posed from settings, and the body and clothes made on it.
+//
+// The body faces -y with its feet on z = 0; the character's left is +x. Every length is a share of B, the height of the
+// chin (what's under the head), so a head of any size goes on a body of any size. Each limb has its own frame: the joint
+// at 0, the limb hanging down -z, its front -y; a right limb is a left one mirrored in its own frame.
+// The feet are put where the pose wants them and the legs bent to reach (so both stand on the ground); the arms are
+// turned at the joints.
+
+import { apply, move, mul, own, rot } from '../places.js';
+
+const FLIP = [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
+const chain = (...m) => m.reduce((a, b) => mul(a, b));
+const turnAll = ([x, y, z]) => chain(rot('z', z), rot('y', y), rot('x', x));
+const lerp = (a, b, t) => a + (b - a) * t, clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const sub = (a, b) => a.map((v, i) => v - b[i]), dot = (a, b) => a.reduce((n, v, i) => n + v * b[i], 0), len = (v) => Math.hypot(...v);
+const unit = (v) => { const l = len(v) || 1; return v.map((c) => c / l); }, cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+
+// ---- Styles as numbers (so they can be mixed) ----------------------------------------------------------------------
+
+export const BUILDS = { // muscle, fat, bone (frame)
+  average: { m: 0, f: 0, b: 0 }, slim: { m: -0.35, f: -0.6, b: -0.3 }, gaunt: { m: -0.7, f: -1, b: -0.1 }, athletic: { m: 0.55, f: -0.35, b: 0.15 },
+  muscular: { m: 1.15, f: -0.15, b: 0.5 }, stocky: { m: 0.5, f: 0.5, b: 0.7 }, heavy: { m: 0.1, f: 1.05, b: 0.35 }, plump: { m: -0.1, f: 0.65, b: 0 },
+};
+export const FIGURES = { feminine: { s: 1 }, masculine: { s: 0 }, neutral: { s: 0.5 } };
+// heads: how many heads tall; leg: the hips' height, as a share of the chin's; limb: thickness; hand; young: 1 = a child's softer form.
+export const AGES = { child: { heads: 5.6, leg: 0.565, limb: 1.08, hand: 0.96, young: 1, stoop: 0 }, teen: { heads: 6.9, leg: 0.6, limb: 0.95, hand: 1, young: 0.5, stoop: 0 }, adult: { heads: 7.5, leg: 0.6, limb: 1, hand: 1, young: 0, stoop: 0 }, old: { heads: 7.2, leg: 0.59, limb: 0.93, hand: 1.04, young: 0, stoop: 1 } };
+// For how it will be seen: a miniature needs a bigger head and hands and thicker limbs to read (and survive).
+export const STYLES = { realistic: { heads: 1, limb: 1, hand: 1, leg: 0 }, heroic: { heads: 0.84, limb: 1.2, hand: 1.32, leg: -0.012 }, cute: { heads: 0.44, limb: 1.45, hand: 1.45, leg: -0.1 } };
+
+// forward, out, twist (inward), elbow, roll (palm down), wrist (toward the palm)
+export const ARMS = {
+  relaxed: [4, 13, 18, 20, 12, 4], down: [0, 8, 5, 6, 0, 0], hip: [-26, 44, 78, 96, 30, 38], raised: [158, 22, 0, 22, 0, 0], forward: [84, 6, 0, 8, 0, 0], side: [0, 86, 0, 6, 70, 0],
+  bent: [14, 14, 6, 88, 0, 0], guard: [38, 30, 26, 84, 0, 0], ready: [62, 34, 10, 62, 0, 0], 'swing back': [112, 62, -30, 78, 0, 0], low: [22, 30, 0, 34, 0, 0], crossed: [34, 10, 80, 104, 20, 0], behind: [-38, 16, 30, 40, 0, 0],
+  chin: [48, 4, 38, 138, 0, 10], cast: [76, 20, 12, 26, 40, -48], wave: [18, 78, -92, 88, 60, 0], lap: [22, 12, 30, 62, 40, 0], pump: [-42, 14, 6, 84, 0, 0], reach: [128, 14, 0, 10, 0, 0],
+};
+// feet: [across, ahead (+ = in front), turned out, heel up (degrees)] for the left, then the right, in shares of B. pelvis, spine,
+// neck: [lean ahead, lean to its left, turn to its left]. lower: how far the hips sink. seat: the hips' own height.
+export const POSES = {
+  stand: { feet: [[0.058, 0, 9, 0], [0.058, 0, 9, 0]], arms: ['relaxed', 'relaxed'] },
+  relaxed: { feet: [[0.095, 0.05, 24, 0], [0.042, -0.01, 8, 0]], pelvis: [0, -5, 5], spine: [0, 6, -4], neck: [2, -3, 8], shift: -0.028, arms: ['relaxed', 'hip'] },
+  heroic: { feet: [[0.12, 0.01, 16, 0], [0.12, 0.01, 16, 0]], spine: [-4, 0, 0], neck: [-3, 0, 12], arms: ['hip', 'hip'] },
+  walk: { feet: [[0.04, 0.15, 6, 0], [0.04, -0.17, 6, 32]], pelvis: [2, 0, -7], spine: [2, 0, 12], neck: [0, 0, -4], arms: [[-24, 9, 5, 14, 0, 0], [26, 9, 5, 26, 0, 0]] },
+  run: { feet: [[0.03, 0.17, 0, 0], [0.03, -0.36, 0, 82]], pelvis: [12, 0, -8], spine: [8, 0, 16], neck: [-12, 0, -4], lower: 0.03, arms: [[-48, 12, 5, 86, 0, 0], [46, 10, 12, 92, 0, 0]] },
+  guard: { feet: [[0.075, 0.15, 6, 0], [0.105, -0.14, 48, 0]], pelvis: [2, 0, -22], spine: [7, 0, 4], neck: [-4, 0, 18], lower: 0.035, arms: ['guard', 'low'] },
+  duel: { feet: [[0.085, 0.16, 8, 0], [0.12, -0.15, 52, 0]], pelvis: [3, 0, -20], spine: [6, 3, 6], neck: [-3, 0, 14], lower: 0.045, arms: ['ready', 'swing back'] },
+  lunge: { feet: [[0.05, 0.31, 0, 0], [0.09, -0.27, 38, 22]], pelvis: [10, 0, -12], spine: [6, 0, 10], neck: [-10, 0, 0], arms: ['forward', 'behind'] },
+  cast: { feet: [[0.07, 0.11, 8, 0], [0.09, -0.1, 34, 0]], pelvis: [0, 0, -8], spine: [-4, 0, 4], neck: [-4, 0, 4], lower: 0.012, arms: ['cast', 'cast'] },
+  cheer: { feet: [[0.085, 0, 14, 0], [0.085, 0, 14, 0]], spine: [-6, 0, 0], neck: [-14, 0, 0], arms: [[158, 34, 0, 18, 0, 0], [158, 34, 0, 18, 0, 0]] },
+  wave: { feet: [[0.07, 0.02, 12, 0], [0.05, 0, 8, 0]], pelvis: [0, 2, 0], spine: [0, -4, 0], neck: [0, 5, 0], arms: ['relaxed', 'wave'] },
+  point: { feet: [[0.07, 0.07, 6, 0], [0.08, -0.07, 30, 0]], pelvis: [0, 0, -14], spine: [2, 0, 4], neck: [-2, 0, 8], arms: ['forward', 'relaxed'] },
+  think: { feet: [[0.08, 0.04, 18, 0], [0.045, 0, 8, 0]], pelvis: [0, -3, 0], spine: [4, 3, 0], neck: [8, -4, 6], arms: ['crossed', 'chin'] },
+  sit: { feet: [[0.075, 0.27, 8, 0], [0.075, 0.27, 8, 0]], seat: 0.33, spine: [4, 0, 0], arms: ['lap', 'lap'] },
+  kneel: { feet: [[0.07, 0.2, 4, 0], [0.065, -0.29, 0, 74]], pelvis: [4, 0, 0], spine: [6, 0, 0], neck: [6, 0, 0], seat: 0.335, arms: ['bent', 'relaxed'] },
+  crouch: { feet: [[0.1, 0.09, 22, 0], [0.11, -0.05, 26, 26]], pelvis: [22, 0, 0], spine: [18, 0, 0], neck: [-26, 0, 0], seat: 0.33, arms: ['bent', 'low'] },
+  A: { feet: [[0.07, 0, 6, 0], [0.07, 0, 6, 0]], arms: [[0, 42, 0, 4, 0, 0], [0, 42, 0, 4, 0, 0]] },
+  T: { feet: [[0.07, 0, 6, 0], [0.07, 0, 6, 0]], arms: [[0, 90, 0, 0, 70, 0], [0, 90, 0, 0, 70, 0]] },
+};
+
+// ---- The skeleton ----------------------------------------------------------------------------------------------------
+
+// dims: a real body's own lengths (human.js), else drawn from the settings.
+export function skeleton(set, dims = null) {
+  const H = set.height, age = AGES[set.age], look = STYLES[set.style], S = set.figure.s, W = set.build;
+  const heads = Math.max(2.4, (set.heads || age.heads * look.heads)), hh = H / heads, B = H - hh, k = (v) => v * B;
+  const sex = lerp(0.5, S, 1 - 0.75 * age.young); // children's bodies hardly differ
+  const pose = POSES[set.pose], up = age.leg + look.leg;
+  // The least a limb may be: what every service can print and that doesn't snap at the table.
+  const thin = H < 70 ? 0.62 : H < 120 ? 0.8 : 1;
+  const limb = age.limb * look.limb, hand = k(0.118) * age.hand * look.hand;
+  const D = {
+    B, hh, H, S: sex, thin, limb, hand, m: W.m, f: W.f, b: W.b, young: age.young, old: age.stoop,
+    shoulder: k(lerp(0.134, 0.115, sex) * (1 + 0.07 * W.b + 0.06 * Math.max(0, W.m)) * lerp(1, 0.94, age.young)) * (look === STYLES.cute ? 0.92 : 1),
+    hip: k(lerp(0.05, 0.057, sex) * (1 + 0.05 * W.f)), thigh: k(up * 0.452), shin: k(up * 0.462), ankle: k(up * 0.086),
+    waist: k(0.112), chest: k(0.94 - up - 0.112), arm: k(0.192), fore: k(0.163), foot: k(0.158) * lerp(1, look.hand, 0.5), ...(dims || {}),
+  };
+
+  // The feet first: an ankle over the ground, higher when the heel is up.
+  const feet = [1, -1].map((side, i) => {
+    const [x, ahead, out, heel] = pose.feet[i], a = (heel * Math.PI) / 180, ball = D.foot * 0.58;
+    const z = Math.max(D.ankle * Math.cos(a) + ball * Math.sin(a), D.ankle * Math.cos(a) + 0.0 * ball);
+    const wide = k(x) + (x > 0.02 ? D.thin * 0.25 : 0);
+    return { at: [side * wide, -k(ahead), z], turn: side * out, heel, side };
+  });
+  const lean = pose.pelvis || [0, 0, 0], P0 = turnAll([lean[0], -lean[1], lean[2]]);
+  const hipAt = (side) => apply(P0, side * D.hip, 0, 0), reach = (D.thigh + D.shin) * 0.992;
+  const mid = [pose.shift ? k(pose.shift) : 0, pose.seat ? 0 : (feet[0].at[1] + feet[1].at[1]) * 0.42];
+  let z = pose.seat ? k(pose.seat) : Infinity;
+  if (!pose.seat) for (const f of feet) { const h = hipAt(f.side), dx = f.at[0] - h[0] - mid[0], dy = f.at[1] - h[1] - mid[1]; z = Math.min(z, f.at[2] + Math.sqrt(Math.max(0.05 * reach * reach, reach * reach - dx * dx - dy * dy)) - h[2]); }
+  z -= k(pose.lower || 0);
+  const pelvis = chain(move([mid[0], mid[1], z]), P0);
+
+  // Each leg: the knee where thigh and shin meet, bent the way the foot points.
+  const legs = feet.map((f) => {
+    const hip = apply(pelvis, f.side * D.hip, 0, 0), way = sub(f.at, hip), far = Math.min(len(way), reach), u = unit(way);
+    const a = Math.acos(clamp((D.thigh ** 2 + far ** 2 - D.shin ** 2) / (2 * D.thigh * far), -1, 1));
+    const t = (f.turn * Math.PI) / 180, ahead = [Math.sin(t), -Math.cos(t), 0.15];
+    const n = unit(sub(ahead, u.map((c) => c * dot(ahead, u))));
+    const knee = hip.map((c, i) => c + D.thigh * (Math.cos(a) * u[i] + Math.sin(a) * n[i])), ankle = hip.map((c, i) => c + far * u[i]);
+    const frame = (from, to) => { const zz = unit(sub(from, to)), yy = unit(sub(n.map((c) => -c), zz.map((c) => -c * dot(n, zz)))), xx = cross(yy, zz); return [xx[0], yy[0], zz[0], from[0], xx[1], yy[1], zz[1], from[1], xx[2], yy[2], zz[2], from[2]]; };
+    return { side: f.side, hip, knee, ankle, thigh: frame(hip, knee), shin: frame(knee, ankle), foot: chain(move(ankle), rot('z', f.turn), rot('x', f.heel)) };
+  });
+
+  const more = [set.lean || 0, set.sway || 0, set.twist || 0], sp = (pose.spine || [0, 0, 0]).map((v, i) => v + more[i]);
+  const chest = chain(pelvis, move([0, 0, D.waist]), turnAll([sp[0] + 10 * D.old, -sp[1], sp[2]]));
+  const nk = (pose.neck || [0, 0, 0]).map((v, i) => v + [set.nod || 0, set.tilt || 0, set.look || 0][i]);
+  const base = chain(chest, move([0, k(0.006), D.chest - k(0.004)]), rot('x', (sp[0] > 8 ? -sp[0] * 0.4 : 0) + 9 + 9 * D.old));
+  const rise = B - k(0.94) + hh * 0.043 + k(0.004);
+  const neck = chain(base, move([0, 0, rise]), turnAll([nk[0] - 9 - 9 * D.old - (sp[0] > 8 ? 0 : 0), -nk[1], nk[2]]));
+
+  const arms = [1, -1].map((side, i) => {
+    const said = set[i ? 'right_arm' : 'left_arm'], [f, o, t, e, roll, w] = (said && ARMS[said]) || (Array.isArray(pose.arms[i]) ? pose.arms[i] : ARMS[pose.arms[i]]);
+    const lift = clamp((o * Math.cos((Math.min(f, 90) * Math.PI) / 180) + Math.max(0, f - 60) * 0.6) / 100, 0, 1); // the shoulder rises with the arm
+    const upper = chain(chest, move([side * (D.shoulder - k(0.014) * lift), 0, D.chest - k(0.016) + k(0.022) * lift]), rot('x', -f), rot('y', -side * o), rot('z', -side * t));
+    const fore = chain(upper, move([0, 0, -D.arm]), rot('x', -e));
+    const hand = chain(fore, move([0, 0, -D.fore]), rot('z', side * roll), rot('y', side * w));
+    return { side, upper, fore, hand };
+  });
+  return { D, pelvis, chest, base, neck, rise, legs, arms, pose };
+}
+
+// ---- Skin and cloth ----------------------------------------------------------------------------------------------------
+
+// The body's forms by name, each {m, side, rows} with rows [z, half width, front, back, across, back] in millimetres in
+// the frame's own axes: the body lofts through them, clothes through the same grown a little.
+function forms(sk) {
+  const { D } = sk, k = (v) => v * D.B, S = D.S, m = D.m, f = D.f, mp = Math.max(0, m), fp = Math.max(0, f), old = D.old, y = D.young;
+  const L = D.limb, slim = Math.min(0, m) * 0.13 + Math.min(0, f) * 0.1;
+  const R = (v, extra = 0, least = 0.8) => Math.max(D.thin * least, k(v) * L * (1 + slim + extra));
+  const hips = k(lerp(0.094, 0.108, S)) * (1 + 0.16 * f + 0.05 * D.b + 0.03 * m) * lerp(1, 0.95, y), waist = k(lerp(0.086, 0.073, S)) * (1 + 0.05 * m + 0.05 * D.b + (f > 0 ? 0.42 : 0.14) * f) * lerp(1, 1.09, y), rib = k(lerp(0.104, 0.089, S)) * (1 + 0.1 * m + 0.09 * D.b + 0.13 * f) * lerp(1, 0.94, y);
+  const thick = 1 + 0.08 * m + 0.14 * f + (L - 1) * 0.35, F = (v) => k(v) * thick, belly = k(0.042) * fp, C = D.chest;
+  const trunk = [
+    { name: 'Hips', m: sk.pelvis, round: k(0.012), rows: [
+      [k(-0.05), hips * 0.4, F(0.03), F(0.046)], [k(-0.03), hips * 0.76, F(0.044), F(0.063)], [k(-0.004), hips * 0.98, F(0.052), F(lerp(0.066, 0.073, S))], [k(0.026), hips, F(0.052) + belly * 0.4, F(lerp(0.063, 0.07, S))],
+      [k(0.062), lerp(hips, waist, 0.45), F(0.05) + belly * 0.9, F(0.055)], [D.waist * 0.84, waist * 1.01, F(0.0475) + belly, F(0.046)], [D.waist * 1.12, waist * 0.9, F(0.041) + belly * 0.9, F(0.04)], [D.waist * 1.4, waist * 0.6, F(0.026), F(0.027)]] },
+    { name: 'Chest', m: sk.chest, round: k(0.012), rows: [ // (its low end tucked into the hips', as theirs is into it, so the two make one waist)
+      [-D.waist * 0.4, waist * 0.6, F(0.026), F(0.027)], [-D.waist * 0.12, waist * 0.9, F(0.041) + belly * 0.9, F(0.04)], [C * 0.12, waist * 1.01, F(0.0485) + belly * 0.9, F(0.0455)], [C * 0.36, lerp(waist, rib, 0.55), F(0.055) + belly * 0.45, F(0.052)], [C * 0.6, rib, F(lerp(0.062, 0.057, S)), F(0.06)],
+      [C * 0.76, rib * 1.04, F(lerp(0.0595, 0.053, S)), F(0.062) + k(0.006) * old], [C * 0.88, rib * 0.97, F(lerp(0.054, 0.049, S)), F(0.058) + k(0.008) * old], [C * 0.97, rib * 0.74, F(0.044), F(0.05) + k(0.006) * old], [C * 1.05, k(0.046), F(0.033), F(0.038)], [C * 1.14, k(0.028), F(0.02), F(0.028)]] },
+  ];
+  const arm = { up: 0.0255 + 0.0015 * (1 - S), mid: 0.0258 };
+  const limbs = [];
+  for (const a of sk.arms) {
+    const A = D.arm, E = D.fore, b = 0.3 * mp + 0.26 * fp, el = R(0.0192, 0.1 * mp + 0.12 * fp), wr = R(0.0122, 0.08 * mp + 0.1 * fp, 0.86);
+    limbs.push({ name: 'Upper arm', part: 'arm', side: a.side, m: a.upper, round: k(0.006), rows: [
+      [-A * 1.03, el, el, el], [-A * 0.86, R(0.0205, 0.6 * b), R(0.022, 0.6 * b), R(0.021, 0.6 * b)], [-A * 0.55, R(arm.mid, b), R(0.0285, 1.25 * b), R(0.0265, b)], [-A * 0.3, R(arm.mid, b), R(0.027, b), R(0.0275, 1.1 * b)], [-A * 0.08, R(0.029, b), R(0.0295, b), R(0.0295, b)], [k(0.012), R(0.024, b), R(0.024, b), R(0.024, b)]] });
+    limbs.push({ name: 'Forearm', part: 'fore', side: a.side, m: a.fore, round: k(0.005), rows: [
+      [-E * 1.02, wr * 0.86, wr * 1.1, wr * 1.1], [-E * 0.88, wr, wr * 1.15, wr * 1.12], [-E * 0.55, R(0.0178, 0.7 * b), R(0.0195, 0.7 * b), R(0.0195, 0.7 * b)], [-E * 0.24, R(0.0218, b), R(0.0225, b), R(0.0225, b)], [-E * 0.02, el, el * 1.02, el], [k(0.008), el * 0.86, el * 0.86, el * 0.86]] });
+  }
+  for (const g of sk.legs) {
+    const T = D.thigh, N = D.shin, b = 0.16 * mp + 0.24 * fp, kn = R(0.0305, 0.08 * mp + 0.14 * fp), an = R(0.0172, 0.05 * mp + 0.12 * fp), w = lerp(1, 1.06, S), c = lerp(0, 0.05, S);
+    limbs.push({ name: 'Thigh', part: 'thigh', side: g.side, m: g.thigh, round: k(0.012), rows: [
+      [-T * 1.02, kn, kn * 1.04, kn * 0.98], [-T * 0.86, R(0.0335, 0.7 * b), R(0.036, 0.8 * b), R(0.034, 0.7 * b)], [-T * 0.55, R(0.043 * w, b), R(0.0455, 1.3 * b), R(0.0435, b)], [-T * 0.25, R(0.0495 * w, b + c), R(0.05, 1.1 * b), R(0.0545, b)], [-T * 0.04, R(0.0485 * w, b + c), R(0.047, b), R(0.058, b)], [k(0.035), R(0.036 * w, b), R(0.036, b), R(0.044, b)]] });
+    limbs.push({ name: 'Shin', part: 'shin', side: g.side, m: g.shin, round: k(0.006), rows: [
+      [-N * 1.02, an * 0.95, an * 1.05, an * 1.1], [-N * 0.85, an, an * 1.05, an * 1.18], [-N * 0.55, R(0.0265, b), R(0.0235, 0.5 * b), R(0.0325, 1.2 * b)], [-N * 0.28, R(0.0325, b), R(0.027, 0.6 * b), R(0.0425, 1.5 * b)], [-N * 0.1, R(0.0305, 0.5 * b), R(0.0295, 0.5 * b), R(0.0345, b)], [k(0.006), kn * 0.96, kn * 1.02, kn * 0.95]] });
+  }
+  return { trunk, limbs, F, R, k, waist, hips, rib, belly };
+}
+// A form's loft: grown by t, and only between two of its heights (shares: 0 its low end, 1 its high end).
+const flipped = (m, side) => (side < 0 ? mul(m, FLIP) : m);
+function rowsBetween(rows, from, to) {
+  const lo = rows[0][0], hi = rows[rows.length - 1][0], at = (z) => { let i = 0; while (i < rows.length - 2 && z > rows[i + 1][0]) i++; const a = rows[i], b = rows[i + 1], t = (z - a[0]) / (b[0] - a[0]); return [0, 1, 2, 3, 4, 5].map((q) => (q ? lerp(a[q] || 0, b[q] || 0, t) : z)); };
+  const z0 = lerp(lo, hi, from), z1 = lerp(lo, hi, to), gap = (z1 - z0) * 0.04;
+  return [at(z0), ...rows.filter((r) => r[0] > z0 + gap && r[0] < z1 - gap), at(z1)];
+}
+export const loft = (form, { grow = 0, from = 0, to = 1, blend = 0, name = form.name, round = form.round, flare = 0 } = {}) => {
+  const rows = rowsBetween(form.rows, from, to), z0 = rows[0][0], z1 = rows[rows.length - 1][0];
+  return { name: form.side ? `${form.side > 0 ? 'Left' : 'Right'} ${name.toLowerCase()}` : name, shape: 'loft', m: flipped(form.m, form.side), blend, round, sections: rows.map(([z, a, f, b, x = 0, y = 0]) => { const g = grow + flare * (1 - (z - z0) / (z1 - z0)); return { at: [x, y, z], size: [a + g, f + g, b + g] }; }) };
+};
+
+// ---- Hands -------------------------------------------------------------------------------------------------------------
+
+// curl: each finger's three joints (degrees), index to little; spread between fingers; thumb: [across the palm, its curl]
+export const HANDS = {
+  relaxed: { curl: [[14, 22, 14], [18, 26, 16], [22, 30, 18], [26, 32, 20]], spread: 3, thumb: [22, 16, 14] }, open: { curl: [[2, 4, 3], [0, 3, 3], [2, 4, 3], [5, 6, 4]], spread: 9, thumb: [42, 6, 6] },
+  flat: { curl: [[2, 2, 2], [2, 2, 2], [2, 2, 2], [2, 2, 2]], spread: 0, thumb: [14, 4, 4] }, fist: { curl: [[82, 98, 56], [84, 98, 56], [86, 98, 56], [88, 98, 56]], spread: 0, thumb: [30, 46, 52], wrap: 1 },
+  grip: { curl: [[58, 78, 52], [60, 80, 52], [62, 82, 52], [66, 84, 52]], spread: 0, thumb: [34, 34, 40], wrap: 1 }, point: { curl: [[2, 4, 2], [84, 98, 56], [86, 98, 56], [88, 98, 56]], spread: 0, thumb: [30, 46, 52], wrap: 1 },
+  cupped: { curl: [[30, 34, 24], [32, 36, 24], [34, 38, 24], [36, 38, 24]], spread: 2, thumb: [44, 22, 20] }, claw: { curl: [[10, 62, 44], [8, 62, 44], [10, 62, 44], [14, 62, 44]], spread: 10, thumb: [50, 24, 40] },
+};
+// A left hand hanging from its wrist (0, 0, 0): fingers down -z, palm toward -x, thumb ahead (-y). L: its length.
+// → {shapes, grip: where a thing held goes, its own up toward the thumb's side}.
+export function handShapes(L, kind, { thin = 0.5, wrist = 0.1 * L } = {}) {
+  const h = HANDS[kind], l = (v) => v * L, fr = (v) => Math.max(thin * 0.5, l(v)), shapes = [];
+  const w = l(0.215), tk = Math.max(thin * 0.75, l(0.082));
+  shapes.push({ name: 'Palm', shape: 'loft', round: Math.min(tk, l(0.06)) * 0.9, sections: [[-0.5, 0.8, 1, 0.94], [-0.42, 0.95, 1.02, 0.98], [-0.28, 1.08, 0.98, 0.95], [-0.12, 1.04, 0.78, 0.8], [0.03, 0, 0, 0]].map(([z, a, f, b]) => ({ at: [0, 0, l(z)], size: a ? [tk * a, w * f, w * b] : [wrist * 0.85, wrist * 1.05, wrist * 1.05] })) });
+  shapes.push({ name: 'Thumb base', shape: 'ellipsoid', size: [Math.max(tk * 0.95, l(0.085)), l(0.1), l(0.17)], at: [-l(0.045), -l(0.12), -l(0.2)], turn: [-20, 0, 0], blend: l(0.08) });
+  shapes.push({ name: 'Palm heel', shape: 'ellipsoid', size: [tk * 0.8, l(0.08), l(0.17)], at: [-l(0.045), l(0.11), -l(0.22)], blend: l(0.08) });
+  const lens = [0.43, 0.48, 0.445, 0.35], rad = [0.049, 0.05, 0.048, 0.043];
+  h.curl.forEach((c, i) => {
+    const y = l((i - 1.5) * 0.108), z0 = -l([0.47, 0.49, 0.47, 0.43][i]), dy = (((i - 1.4) * h.spread) * Math.PI) / 180;
+    let at = [0, y, z0], a = 0;
+    [0.45, 0.31, 0.24].forEach((part, j) => {
+      a += (c[j] * Math.PI) / 180;
+      const s = l(lens[i]) * part, to = [at[0] - Math.sin(a) * s, at[1] + Math.sin(dy) * s * Math.cos(a), at[2] - Math.cos(a) * s * Math.cos(dy)];
+      shapes.push({ name: `Finger ${i + 1}.${j + 1}`, shape: 'capsule', from: at, to, r: fr(rad[i] * (1 - j * 0.06)), r2: fr(rad[i] * (0.94 - j * 0.08)), blend: j ? 0 : l(0.04) });
+      at = to;
+    });
+  });
+  // The thumb: out ahead, then across the fingers when the hand is closed.
+  const [out, c1, c2] = h.thumb, wrap = h.wrap || 0, th = [[-l(0.05), -l(0.15), -l(0.2)]];
+  if (wrap) { const deep = kind === 'grip' ? 0.3 : 0.23; th.push([-l(0.13), -l(0.225), -l(0.36)], [-l(deep), -l(0.17), -l(0.5)], [-l(deep + 0.02), -l(0.03), -l(0.55)]); }
+  else { const o = (out * Math.PI) / 180, b1 = (c1 * Math.PI) / 180, b2 = (c2 * Math.PI) / 180; let p = th[0]; for (const [s, q, x] of [[0.2, o, 0.35], [0.17, o - b1, 0.45], [0.13, o - b1 - b2, 0.5]]) { p = [p[0] - l(s) * x * Math.sin(0.5), p[1] - l(s) * Math.sin(q + 0.2), p[2] - l(s) * Math.cos(q + 0.2)]; th.push(p); } }
+  for (let i = 0; i < 3; i++) shapes.push({ name: `Thumb ${i + 1}`, shape: 'capsule', from: th[i], to: th[i + 1], r: fr([0.066, 0.056, 0.051][i]), r2: fr([0.056, 0.051, 0.043][i]), blend: i ? 0 : l(0.05) });
+  return { shapes, grip: { at: [-l(0.165), 0, -l(0.5)], turn: [90, 0, 0] }, palm: { at: [-tk, 0, -l(0.3)], turn: [0, -90, 0] } };
+}
+
+// ---- Feet ----------------------------------------------------------------------------------------------------------------
+
+// A left foot under its ankle (0, 0, 0), its sole at -a. bare: toes; else a shoe grown by t.
+export function footShapes(L, a, { bare = true, thin = 0.5, ankle = 0.12 * L, t = 0 } = {}) {
+  const l = (v) => v * L, g = (v) => l(v) + t, low = -a - (bare ? 0 : t * 0.4), S = [];
+  const e = (name, size, at, more = {}) => ({ name, shape: 'ellipsoid', size: size.map((v) => Math.max(thin * 0.6, v)), at, ...more });
+  S.push({ name: 'Ankle', shape: 'capsule', from: [0, 0, a * 0.12], to: [0, l(0.02), -a * 0.5], r: ankle + t, r2: ankle * 1.1 + t });
+  S.push(e('Heel', [g(0.125), g(0.15), Math.min(a * 0.62, l(0.16)) + t], [0, l(0.13), low + Math.min(a * 0.6, l(0.15)) + t * 0.6], { blend: l(0.08) }));
+  S.push({ name: 'Instep', shape: 'capsule', from: [0, -l(0.06), -a * 0.42], to: [l(0.01), -l(0.5), low + l(0.105)], r: g(0.13), r2: g(0.1), blend: l(0.1) });
+  S.push({ name: 'Outer edge', shape: 'capsule', from: [l(0.05), l(0.08), low + l(0.1)], to: [l(0.09), -l(0.5), low + l(0.085)], r: g(0.1), r2: g(0.085), blend: l(0.08) });
+  S.push(e('Ball', [g(0.175), g(0.19), g(0.09)], [l(0.02), -l(0.53), low + l(0.085) + t * 0.5], { blend: l(0.08) }));
+  if (bare && L > 9) for (const [i, [x, y, rx, ry, rz]] of [[-0.1, -0.75, 0.066, 0.12, 0.066], [-0.012, -0.755, 0.047, 0.108, 0.056], [0.06, -0.72, 0.044, 0.1, 0.052], [0.122, -0.675, 0.042, 0.094, 0.049], [0.178, -0.615, 0.04, 0.086, 0.046]].entries()) S.push(e(`Toe ${i + 1}`, [l(rx), l(ry), l(rz)], [l(x), l(y), low + l(rz)], { blend: l(0.022), turn: [0, 0, -3 - i * 3] }));
+  else S.push(e('Toe', [g(0.165), g(0.2), g(0.08)], [l(0.025), -l(0.68), low + l(0.075) + t * 0.5], { blend: l(0.08) }));
+  S.push({ name: 'Sole', shape: 'box', size: [L * 3, L * 3, L], at: [0, 0, low - L / 2], op: 'cut' });
+  return S;
+}
+
+// ---- The body --------------------------------------------------------------------------------------------------------------
+
+const at = (m, n) => ({ ...n, m });
+export function bodyShapes(set) {
+  const sk = skeleton(set), F = forms(sk), { D } = sk, k = F.k, S = D.S, mp = Math.max(0, D.m), shapes = [], L = D.limb;
+  const both = (list) => list.flatMap((n) => [n, { ...n, name: n.name.replace('Left', 'Right'), at: [-n.at[0], n.at[1], n.at[2]], ...(n.turn ? { turn: [n.turn[0], -n.turn[1], -n.turn[2]] } : {}) }]);
+  shapes.push(loft(F.trunk[0]), loft(F.trunk[1], { blend: k(0.05) }));
+  const seat = both([{ name: 'Left seat', shape: 'ellipsoid', size: [k(0.05) * (1 + 0.15 * D.f), k(0.046) * (1 + 0.12 * D.f + 0.1 * mp) * lerp(0.92, 1.05, S), k(0.05)], at: [D.hip * 0.86, k(lerp(0.03, 0.036, S)), k(-0.016)], blend: k(0.025) }]).map((n) => ({ name: n.name, shape: 'group', m: sk.pelvis, blend: n.blend, shapes: [{ ...n, blend: 0 }] }));
+  shapes.push(...seat);
+  const onChest = [], C = D.chest;
+  if (S > 0.6 && D.young < 0.4 && set.bust > 0) { const q = 0.55 + 0.45 * set.bust, r = 1 + 0.18 * D.f; onChest.push({ name: 'Bust bridge', shape: 'ellipsoid', size: [k(0.026), k(0.017), k(0.03)], at: [0, -k(0.036), C * 0.62], blend: k(0.03) }, ...both([{ name: 'Left bust', shape: 'ellipsoid', size: [k(0.0365) * q * r, k(0.035) * q * r, k(0.04) * q * r], at: [k(0.038), -k(0.033 + 0.006 * q), C * 0.6 - k(0.006) * D.old], turn: [-14, 0, 0], blend: k(0.036) }])); }
+  else if (mp > 0.2) onChest.push(...both([{ name: 'Left pec', shape: 'ellipsoid', size: [k(0.05), k(0.013 + 0.007 * mp), k(0.037)], at: [k(0.043), -k(0.052), C * 0.7], turn: [-12, 0, -10], blend: k(0.026) }]));
+  if (mp > 0.3) onChest.push(...both([{ name: 'Left back muscle', shape: 'ellipsoid', size: [k(0.03) * mp, k(0.024), k(0.065)], at: [F.rib * 0.82, k(0.022), C * 0.62], turn: [0, 12, 0], blend: k(0.03) }]));
+  onChest.push(...both([{ name: 'Left shoulder line', shape: 'capsule', from: [k(0.02), k(0.008), C * 1.05], to: [D.shoulder * 0.93, 0, C - k(0.012)], r: k(0.021 + 0.009 * mp) * L ** 0.5, r2: k(0.0245 + 0.004 * mp) * L ** 0.6, blend: k(0.034), at: [0, 0, 0] }, { name: 'Left neck slope', shape: 'capsule', from: [k(0.012), k(0.016), C + k(0.03 + 0.008 * mp)], to: [D.shoulder * 0.7, k(0.01), C + k(0.002)], r: k(0.017 + 0.009 * mp), r2: k(0.017 + 0.006 * mp), blend: k(0.03), at: [0, 0, 0] }]).map((n) => (n.name.startsWith('Right') ? { ...n, from: [-n.from[0], n.from[1], n.from[2]], to: [-n.to[0], n.to[1], n.to[2]] } : n)));
+  shapes.push(...onChest.map((n) => ({ name: n.name, shape: 'group', m: sk.chest, blend: n.blend, shapes: [{ ...n, blend: 0 }] })));
+  // The neck, from inside the chest up into the head.
+  const nr = D.hh * lerp(0.2, 0.165, S) * (1 + 0.14 * mp + 0.12 * Math.max(0, D.f)) * lerp(1, 0.86, D.young) * (set.style === 'cute' ? 0.8 : 1), top = apply(sk.neck, 0, 0, D.hh * 0.05), low = apply(sk.base, 0, 0, -k(0.02));
+  shapes.push({ name: 'Neck', shape: 'capsule', from: low, to: top, r: Math.max(D.thin, nr * 1.1), r2: Math.max(D.thin, nr), blend: k(0.028) });
+  for (const f of F.limbs) shapes.push(loft(f, { blend: { arm: k(0.022), fore: k(0.006), thigh: k(0.018), shin: k(0.006) }[f.part] }));
+  for (const a of sk.arms) {
+    const n = a.side > 0 ? 'Left' : 'Right', M = flipped(a.upper, a.side), E = flipped(a.fore, a.side), dr = k(0.031 + 0.0075 * mp) * L * (1 + 0.1 * D.f);
+    shapes.push(at(M, { name: `${n} shoulder`, shape: 'group', blend: k(0.028), shapes: [{ name: 'Cap', shape: 'ellipsoid', size: [dr, dr * 1.02, dr * 1.25], at: [0, 0, -k(0.014)] }] }));
+    shapes.push(at(E, { name: `${n} elbow`, shape: 'group', blend: k(0.004), shapes: [{ name: 'Elbow', shape: 'sphere', r: F.R(0.0188, 0.1 * mp) }] }));
+    const hand = handShapes(D.hand, set[a.side > 0 ? 'left_hand' : 'right_hand'] || (/guard|duel/.test(set.pose) ? 'fist' : 'relaxed'), { thin: D.thin, wrist: F.R(0.0122, 0.08 * mp, 0.86) });
+    if (set.hands) shapes.push(at(flipped(a.hand, a.side), { name: `${n} hand`, shape: 'group', blend: k(0.004), shapes: hand.shapes }));
+    a.grip = mul(a.hand, a.side > 0 ? own(hand.grip) : chain(FLIP, own(hand.grip), FLIP));
+  }
+  for (const g of sk.legs) {
+    const n = g.side > 0 ? 'Left' : 'Right';
+    shapes.push(at(flipped(g.shin, g.side), { name: `${n} knee`, shape: 'group', blend: k(0.01), shapes: [{ name: 'Knee', shape: 'sphere', r: F.R(0.0302, 0.06 * mp) }, { name: 'Kneecap', shape: 'ellipsoid', size: [k(0.017) * L, k(0.013) * L, k(0.02) * L], at: [0, -F.R(0.0225), 0], blend: k(0.012) }] }));
+    if (set.feet) shapes.push(at(flipped(g.foot, g.side), { name: `${n} foot`, shape: 'group', blend: k(0.006), shapes: footShapes(D.foot, D.ankle, { thin: D.thin, ankle: F.R(0.0172) }) }));
+  }
+  // A child's or teenager's body always comes dressed.
+  if (D.young > 0.4) shapes.push(...clothesShapes(set, ['t-shirt', 'shorts'], { sk, F }));
+  return { shapes, anchors: anchorsOf(sk) };
+}
+
+function anchorsOf(sk) {
+  const { D } = sk, k = (v) => v * D.B, a = {}, put = (name, m, size) => { a[name] = size === undefined ? { m } : { m, size }; };
+  put('neck', sk.neck, D.hh);
+  for (const x of sk.arms) { const n = x.side > 0 ? 'left' : 'right'; if (x.grip) put(`${n} hand`, x.grip, D.hand); put(`${n} wrist`, x.hand, D.hand); put(`${n} shoulder`, chain(x.upper, move([x.side * k(0.02), 0, k(0.02)])), k(0.06)); }
+  for (const g of sk.legs) put(`${g.side > 0 ? 'left' : 'right'} foot`, g.foot, D.foot);
+  put('waist', chain(sk.pelvis, move([0, 0, D.waist * 0.9])), k(0.16)); put('hips', sk.pelvis, k(0.2));
+  put('chest', chain(sk.chest, move([0, -k(0.062), D.chest * 0.62])), k(0.18)); put('back', chain(sk.chest, move([0, k(0.064), D.chest * 0.62])), k(0.18));
+  put('ground', move([0, 0, 0]), D.H);
+  return a;
+}
+
+// ---- Clothes -----------------------------------------------------------------------------------------------------------------
+
+export const CLOTHES = ['t-shirt', 'shirt', 'tunic', 'vest', 'dress', 'robe', 'skirt', 'trousers', 'shorts', 'belt', 'boots', 'tall boots', 'shoes', 'gloves', 'cuffs', 'cloak', 'hood', 'scarf', 'pouch', 'shoulder pads'];
+export function clothesShapes(set, wear, made = null, thickness = null) {
+  const sk = made?.sk || skeleton(set), F = made?.F || forms(sk), { D } = sk, k = F.k, has = (...n) => n.some((x) => wear.includes(x)), out = [];
+  const t = thickness ?? Math.max(D.H < 70 ? 0.34 : 0.5, D.H * 0.0052), limb = (p) => F.limbs.filter((f) => f.part === p), side = (s) => (s > 0 ? 'Left' : 'Right');
+  const [hips, chest] = F.trunk, bust = D.S > 0.6 && D.young < 0.4 && set.bust > 0;
+  const top = (from, hem) => {
+    out.push(loft(chest, { grow: t, from: 0.02, to: 0.93, name: 'Shirt', round: t * 0.8 }), loft(hips, { grow: t, from: hem, to: 1, name: 'Shirt hem', round: t * 0.8, blend: k(0.04) }));
+    if (bust) { const q = 0.55 + 0.45 * set.bust, r = 1 + 0.18 * D.f; out.push(at(sk.chest, { name: 'Shirt front', shape: 'group', blend: k(0.04), shapes: [{ name: 'Front', shape: 'ellipsoid', size: [k(0.0365) * q * r + t, k(0.034) * q * r + t, k(0.041) * q * r + t], at: [k(0.036), -k(0.033 + 0.006 * q), D.chest * 0.6], turn: [-14, 0, 0], mirror: 'x', blend: k(0.03) }] })); }
+    for (const a of sk.arms) { const dr = k(0.031 + 0.0075 * Math.max(0, D.m)) * D.limb * (1 + 0.1 * D.f) + t; out.push(at(flipped(a.upper, a.side), { name: `${side(a.side)} shoulder seam`, shape: 'group', blend: k(0.02), shapes: [{ name: 'Cap', shape: 'ellipsoid', size: [dr, dr * 1.02, dr * 1.25], at: [0, 0, -k(0.014)] }] })); }
+    out.push(...[1, -1].map((s) => at(sk.chest, { name: `${side(s)} yoke`, shape: 'capsule', from: [s * k(0.03), k(0.006), D.chest * 1.0], to: [s * D.shoulder * 0.93, 0, D.chest - k(0.012)], r: k(0.024) * D.limb ** 0.5 + t, r2: k(0.0245) * D.limb ** 0.6 + t, blend: k(0.02) })));
+  };
+  const sleeves = (long) => { for (const f of limb('arm')) out.push(loft(f, { grow: t * 1.15, from: long ? 0 : 0.42, to: 0.97, name: 'Sleeve', round: t * 0.7, blend: k(0.012), flare: long ? 0 : t * 0.6 })); if (long) for (const f of limb('fore')) out.push(loft(f, { grow: t * 1.1, from: 0.1, to: 1, name: 'Lower sleeve', round: t * 0.7, blend: k(0.006), flare: t * (has('robe') ? 3 : 0.5) })); };
+  // Cloth round both legs, from the waist down to a height: wide enough at every level for where the legs are.
+  const skirt = (name, drop, flare, m = {}) => {
+    const hipZ = sk.pelvis[11], z0 = Math.max(t, hipZ - drop), rows = [], pts = [], up = hipZ + D.waist * 0.72;
+    for (const g of sk.legs) for (const [a, b, ra, rb] of [[g.hip, g.knee, k(0.056), k(0.036)], [g.knee, g.ankle, k(0.04), k(0.024)]]) for (let i = 0; i <= 8; i++) { const u = i / 8; pts.push([...a.map((c, q) => lerp(c, b[q], u)), lerp(ra, rb, u) * D.limb]); }
+    const N = 6, W = apply(sk.pelvis, 0, 0, D.waist * 0.72);
+    let last = null;
+    for (let i = N; i >= 0; i--) {
+      const z = lerp(z0, up, i / N), u = 1 - i / N; // from the waist down
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+      for (const [x, y, zz, r] of pts) if (Math.abs(zz - z) < (up - z0) / N * 0.75) { x0 = Math.min(x0, x - r); x1 = Math.max(x1, x + r); y0 = Math.min(y0, y - r); y1 = Math.max(y1, y + r); }
+      const w = i === N ? [F.waist * 1.04, F.F(0.05) + F.belly, F.F(0.048), W[0], W[1]] : (() => { const cx = x1 > x0 ? (x0 + x1) / 2 : last[3], cy = x1 > x0 ? (y0 + y1) / 2 : last[4]; return [Math.max((x1 - x0) / 2 || 0, i === N - 1 ? F.hips * 0.98 : 0), Math.max((y1 - y0) / 2 || 0, F.F(0.055)), Math.max((y1 - y0) / 2 || 0, F.F(0.06)), cx, cy]; })();
+      const ease = t + flare * k(0.05) * u, a = [w[0] + ease, w[1] + ease, w[2] + ease, w[3], w[4]];
+      if (last) { a[0] = Math.max(a[0], last[0] * (flare ? 1.0 : 0.93)); a[1] = Math.max(a[1], last[1] * 0.96); a[2] = Math.max(a[2], last[2] * 0.96); }
+      rows.push([z, ...a]); last = a;
+    }
+    const all = { name, shape: 'loft', round: t * 0.6, sections: rows.map(([z, a, f, b, x, y]) => ({ at: [x, y, z], size: [a, f, b] })) };
+    // Folds, deeper toward the hem.
+    const hem = rows[rows.length - 1], n = 13, folds = D.H < 24 ? [] : [...Array(n)].map((_, i) => { const w = ((i + 0.5) / n) * 2 * Math.PI, pt = (r, d) => [r[4] + Math.cos(w) * (r[1] + d), r[5] + Math.sin(w) * ((Math.sin(w) < 0 ? r[2] : r[3]) + d), r[0]], r = Math.max(0.3, k(0.011)); return { name: 'Fold', shape: 'stroke', r, points: [pt(rows[2], r * 1.05), pt(rows[4], r * 0.62), pt(hem, r * 0.4), [...pt(hem, r * 0.4).slice(0, 2), hem[0] - r * 2]], op: 'cut', blend: r * 0.8 }; });
+    out.push({ name, shape: 'group', blend: k(0.012), ...m, shapes: [all, ...folds] });
+  };
+  if (has('robe')) { top(0, 0.3); sleeves(true); skirt('Robe', sk.pelvis[11] - k(0.02), 1.1); }
+  else if (has('dress')) { top(0, 0.35); sleeves(false); skirt('Dress', D.thigh * 1.15, 1.5); }
+  else if (has('tunic')) { top(0, 0.35); sleeves(true); skirt('Tunic', D.thigh * 0.62, 0.55); }
+  else if (has('shirt')) { top(0, 0.32); sleeves(true); }
+  else if (has('t-shirt')) { top(0, 0.32); sleeves(false); }
+  if (has('vest')) { const g = has('robe', 'dress', 'tunic', 'shirt', 't-shirt') ? t : 0; out.push({ name: 'Vest', shape: 'group', shapes: [loft(chest, { grow: t + g, from: 0.02, to: 0.9, name: 'Vest', round: t * 0.6 }), loft(hips, { grow: t + g, from: 0.45, to: 1, name: 'Vest hem', round: t * 0.6, blend: k(0.03) }), at(sk.chest, { name: 'Vest opening', shape: 'extrude', outline: [[-k(0.012), -k(0.2)], [k(0.012), -k(0.2)], [k(0.03), D.chest * 1.3], [-k(0.03), D.chest * 1.3]], h: k(0.2), turn: [90, 0, 0], at: [0, -k(0.12), 0], op: 'cut' })].map((n) => (n.op === 'cut' ? { name: n.name, shape: 'group', op: 'cut', m: n.m, shapes: [{ ...n, m: undefined, op: 'add' }] } : n)) }); }
+  if (has('skirt')) skirt('Skirt', D.thigh * 0.95, 1.2);
+  if (has('trousers', 'shorts')) {
+    const short = !has('trousers');
+    out.push(loft(hips, { grow: t, name: 'Trousers', from: 0.1, to: 0.93, round: k(0.012) }));
+    for (const f of limb('thigh')) out.push(loft(f, { grow: t, name: 'Trouser leg', from: short ? 0.4 : 0, to: 1, round: t * 0.7, blend: k(0.024), flare: short ? t * 0.8 : 0 }));
+    if (!short) for (const f of limb('shin')) out.push(loft(f, { grow: t * 1.1, name: 'Lower trouser leg', from: 0.06, to: 1, round: t * 0.7, blend: k(0.01), flare: t }));
+  }
+  if (has('boots', 'tall boots', 'shoes')) {
+    const high = has('tall boots') ? 0.9 : has('boots') ? 0.52 : 0;
+    for (const g of sk.legs) { out.push(at(flipped(g.foot, g.side), { name: `${side(g.side)} shoe`, shape: 'group', shapes: footShapes(D.foot, D.ankle, { bare: false, t: t * 1.2, thin: D.thin, ankle: F.R(0.0172) }) })); }
+    if (high) for (const f of limb('shin')) { out.push(loft(f, { grow: t * 1.7, name: 'Boot', from: 0, to: high, round: t * 0.6, blend: k(0.01) }), loft(f, { grow: t * 2.9, name: 'Boot cuff', from: high - 0.1, to: high, round: t * 0.8 })); }
+  }
+  if (has('gloves', 'cuffs')) for (const f of limb('fore')) out.push(loft(f, { grow: t * 1.8, name: has('gloves') ? 'Glove' : 'Cuff', from: 0, to: has('gloves') ? 0.42 : 0.3, round: t * 0.7 }), loft(f, { grow: t * 2.8, name: 'Cuff edge', from: has('gloves') ? 0.36 : 0.24, to: has('gloves') ? 0.44 : 0.32, round: t * 0.7 }));
+  if (has('belt', 'pouch')) {
+    const g = t * (has('tunic', 'robe', 'dress', 'shirt', 't-shirt', 'vest') ? 2.4 : 1.6);
+    out.push(loft(hips, { grow: g, from: 0.74, to: 0.86, name: 'Belt', round: t * 0.5 }), at(sk.pelvis, { name: 'Buckle', shape: 'group', shapes: [{ name: 'Buckle', shape: 'box', size: [k(0.04), g * 2, k(0.034)], round: t * 0.5, at: [0, -F.F(0.05) - F.belly * 0.95 - g * 0.7, D.waist * 0.56] }, { name: 'Buckle window', shape: 'box', size: [k(0.021), g * 4, k(0.016)], at: [0, -F.F(0.05) - F.belly - g * 1.9 - k(0.003), D.waist * 0.56], op: 'cut' }] }));
+    if (has('pouch')) out.push(at(sk.pelvis, { name: 'Pouch', shape: 'group', shapes: [{ name: 'Bag', shape: 'box', size: [k(0.034), k(0.056), k(0.056)], round: k(0.012), at: [F.hips * 0.98 + g, -k(0.008), D.waist * 0.26] }, { name: 'Flap', shape: 'box', size: [k(0.041), k(0.062), k(0.026)], round: k(0.009), at: [F.hips * 0.98 + g, -k(0.008), D.waist * 0.42] }] }));
+  }
+  if (has('scarf')) out.push(at(sk.base, { name: 'Scarf', shape: 'group', shapes: [{ name: 'Wrap', shape: 'torus', R: D.hh * 0.24, r: D.hh * 0.085, at: [0, -D.hh * 0.03, D.hh * 0.03], turn: [10, 4, 0] }, { name: 'Wrap', shape: 'torus', R: D.hh * 0.22, r: D.hh * 0.08, at: [0, -D.hh * 0.02, D.hh * 0.12], turn: [6, -5, 0], blend: D.hh * 0.02 }] }));
+  if (has('hood')) out.push(at(sk.base, { name: 'Hood, down', shape: 'group', blend: k(0.01), shapes: [{ name: 'Collar', shape: 'torus', R: D.hh * 0.27, r: D.hh * 0.1, at: [0, -D.hh * 0.02, 0], turn: [16, 0, 0] }, { name: 'Fall', shape: 'ellipsoid', size: [D.hh * 0.3, D.hh * 0.16, D.hh * 0.28], at: [0, D.hh * 0.33, -D.hh * 0.12], turn: [-24, 0, 0], blend: D.hh * 0.1 }] }));
+  if (has('shoulder pads')) for (const a of sk.arms) { const r = k(0.047) * D.limb + t; out.push(at(flipped(a.upper, a.side), { name: `${side(a.side)} shoulder pad`, shape: 'group', shapes: [{ name: 'Pad', shape: 'ellipsoid', size: [r, r * 1.08, r * 1.05], at: [k(0.004), 0, 0] }, { name: 'Open', shape: 'box', size: [r * 4, r * 4, r * 2], at: [0, 0, -r * 1.36], op: 'cut' }, { name: 'Edge', shape: 'torus', R: r * 0.94, r: t * 0.8, at: [k(0.004), 0, -r * 0.3] }] })); }
+  if (has('cloak')) {
+    // Hung from the shoulders down the back, following the body's lean, then falling straight.
+    const w = D.shoulder + k(0.045) * D.limb + 2 * t, th = Math.max(t * 1.6, D.H < 70 ? 0.8 : 1.1), S0 = apply(sk.chest, 0, 0, D.chest * 1.02), zl = k(0.09), rows = [], legs = [], hip = apply(sk.pelvis, 0, 0, 0);
+    for (const g of sk.legs) for (const [p, q, rp, rq] of [[g.hip, g.knee, 0.062, 0.04], [g.knee, g.ankle, 0.046, 0.034], [g.ankle, apply(g.foot, 0, D.foot * 0.25, -D.ankle * 0.6), 0.034, 0.03]]) for (let i = 0; i <= 8; i++) legs.push([...p.map((c, j) => lerp(c, q[j], i / 8)), k(lerp(rp, rq, i / 8)) * D.limb + 2.5 * t]);
+    for (let i = 0; i <= 7; i++) {
+      const u = i / 7, z = lerp(S0[2] + k(0.012), zl, u), v = clamp((S0[2] - z) / Math.max(1, S0[2] - hip[2]), 0, 1), c = [lerp(S0[0], hip[0], v), lerp(S0[1], hip[1], v)];
+      let a = u < 0.07 ? w * 0.62 : w * lerp(0.98, 1.22, u ** 1.2), b = F.F(0.085) + k(0.05) * u + (u < 0.07 ? -F.F(0.03) : 0) + t * 3 + th;
+      for (const [x, y, zz, r] of legs) if (zz > z - k(0.07)) { b = Math.max(b, (y + r + th - c[1]) * 1.12); a = Math.max(a, Math.abs(x - c[0]) + r * 0.6); }
+      rows.push([z, a, F.F(0.07), b, c[0], c[1]]);
+    }
+    const sec = (g) => rows.map(([z, a, f, b, x, y], i) => ({ at: [x, y, z + (g && i === 0 ? g * 0.4 : 0) - (g && i === 7 ? 50 : 0)], size: [Math.max(0.3, a + g), Math.max(0.3, f + g), Math.max(0.3, b + g)] }));
+    const n = 9, r = Math.max(0.34, k(0.014)), folds = [...Array(n)].map((_, i) => { const v = Math.PI * (0.1 + (0.8 * i) / (n - 1)), pt = (q, d) => [q[4] + Math.cos(v) * (q[1] + d), q[5] + Math.sin(v) * (q[3] + d), q[0]]; return { name: 'Fold', shape: 'stroke', r, points: [pt(rows[2], r * 1.1), pt(rows[4], r * 0.7), pt(rows[7], r * 0.45), [...pt(rows[7], r * 0.45).slice(0, 2), zl - 2 * r]], op: 'cut', blend: r * 0.7 }; });
+    const front = S0[1] - k(0.012);
+    out.push({ name: 'Cloak', shape: 'group', blend: 0, shapes: [{ name: 'Outside', shape: 'loft', round: t, sections: sec(0) }, ...folds, { name: 'Inside', shape: 'loft', sections: sec(-th - r * 0.6), op: 'cut' }, { name: 'Front opening', shape: 'box', size: [D.H * 3, D.H, D.H * 4], at: [0, front - D.H / 2, 0], op: 'cut' }] });
+    out.push(at(sk.chest, { name: 'Cloak collar', shape: 'group', blend: k(0.006), shapes: [{ name: 'Collar', shape: 'torus', R: D.hh * 0.3 + t, r: Math.max(0.5, D.hh * 0.06), at: [0, 0, D.chest * 1.04], turn: [14, 0, 0] }, { name: 'Clasp', shape: 'sphere', r: Math.max(0.5, D.hh * 0.075), at: [0, -D.hh * 0.3 - t, D.chest * 1.04 - D.hh * 0.09] }, ...[1, -1].map((s) => ({ name: 'Shoulder drape', shape: 'capsule', from: [s * D.hh * 0.24, k(0.01), D.chest * 1.03], to: [s * D.shoulder * 0.98, k(0.012), D.chest + k(0.008)], r: k(0.026) + t, r2: k(0.034) * D.limb ** 0.6 + t, blend: k(0.02) }))] }));
+  }
+  return out;
+}

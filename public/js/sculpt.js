@@ -17,11 +17,19 @@
 //   loft {sections: [{at: [x, y, z], size: [rx, ry] or [rx, front, back]}, ...], round?} (a body through ovals stacked
 //   along z, smooth between them: rx half the width, front its depth toward -y and back toward +y; flat ends, round
 //   rounds their rims; torsos, calves, necks, bottles, fuselages); stroke {points: [[x, y, z], ...], r} (a brush stroke: a chain of balls of radius r along the points);
+//   thread {r (over the crests), pitch, h, depth?, left?} (a screw thread's helix, along z, centred, flat ends);
 //   group {shapes: [node, ...]} (its own list, moved, turned, mirrored or repeated as one).
+//   asset {asset: "pack/name", set?: {...}, scale?, of?}: something from the library (library/index.js), made into the
+//   shapes above by resolveBuild before anything is measured or made.
+// Any node may have on: "Node/anchor": its at and turn count from an anchor of an asset (top level lists only).
 
+import { assetOf, checkSettings, fullSettings } from './library/index.js';
 import { textSegments, TEXT_CHARS } from './marks.js';
+import { I, apply, invert, mirrorOf, move, mul, own, placing, rot } from './places.js';
 
-export const SHAPES = ['sphere', 'ellipsoid', 'box', 'cylinder', 'cone', 'capsule', 'torus', 'lathe', 'loft', 'extrude', 'text', 'stroke', 'group'];
+export { placing };
+
+export const SHAPES = ['sphere', 'ellipsoid', 'box', 'cylinder', 'cone', 'capsule', 'torus', 'lathe', 'loft', 'extrude', 'text', 'stroke', 'thread', 'group', 'asset'];
 const MAX_STROKE = 256; // points in one stroke
 export const DETAIL = { preview: 90, draft: 140, normal: 220, fine: 340 }; // grid cells across the biggest part's longest side (preview: the view's first look)
 const MAX_NODES = 400, MAX_COPIES = 2000, MAX_PARTS = 40, MAX_DEPTH = 6;
@@ -67,6 +75,9 @@ function nodes(raw, where, problems, count, depth) {
     if (!SHAPES.includes(n.shape)) { problems.push(`${name}: "${n.shape}" isn't a shape (${SHAPES.join(', ')}): left out.`); continue; }
     count.nodes++;
     const o = { name, shape: n.shape };
+    if (n.shape === 'asset' && !assetOf(n.asset)) { problems.push(`${name}: the library has no "${String(n.asset || '').slice(0, 60)}": left out.`); count.nodes--; continue; }
+    if (n.on !== undefined && String(n.on).includes('/')) { if (depth) problems.push(`${name}: "on" only works outside groups.`); else o.on = String(n.on).slice(0, 120); }
+    else if (n.on) problems.push(`${name}: "on" is "a shape's name/its anchor".`);
     if (n.at !== undefined) o.at = vec(n.at);
     if (n.turn !== undefined) o.turn = vec(n.turn).map((a) => num(a, -720, 720, 0));
     if (['cut', 'intersect'].includes(n.op)) o.op = n.op;
@@ -101,6 +112,18 @@ function nodes(raw, where, problems, count, depth) {
         if (!pts.length) { problems.push(`${name}: a stroke needs points: left out.`); count.nodes--; continue; }
         o.points = pts; need('r'); o.r = pos('r', 0.05, 200, 1); break;
       }
+      case 'asset': {
+        const a = assetOf(n.asset), set = checkSettings(a, n.set, name, problems);
+        o.asset = a.key;
+        if (Object.keys(set).length) o.set = set;
+        if (n.of !== undefined) o.of = String(n.of).slice(0, 80);
+        if (a.of && !o.of) problems.push(`${name}: ${a.key} needs "of": the name of the ${a.of} it goes with.`);
+        const scale = r3(num(n.scale, 0.01, 100, 1));
+        if (scale !== 1) o.scale = scale;
+        if (n.op === 'add' && a.op) o.op = 'add'; // said on purpose: the asset's own is something else
+        break;
+      }
+      case 'thread': need('r', 'pitch', 'h'); o.r = pos('r', 0.5, 500, 5); o.pitch = r3(num(n.pitch, 0.2, 50, 1)); o.h = pos('h', 0.2, 2000, 10); o.depth = r3(num(n.depth, 0.05, o.r * 0.8, Math.min(o.r * 0.8, 0.6134 * o.pitch))); if (n.left === true) o.left = true; break;
       case 'torus': need('R', 'r'); o.R = pos('R', 0.05, 1000, 10); o.r = pos('r', 0.05, 500, 2); break;
       case 'lathe': {
         const pts = (Array.isArray(n.profile) ? n.profile : []).filter((q) => Array.isArray(q) && q.length === 2 && q.every((v) => Number.isFinite(Number(v)))).slice(0, 200).map(([r, z]) => [r3(num(r, 0, 1000, 0)), r3(num(z, -2000, 2000, 0))]);
@@ -138,32 +161,6 @@ function nodes(raw, where, problems, count, depth) {
 // ---- Placing: every node becomes copies with a world → local transform (rotations, mirrors and moves only, so the
 // distances stay true) ------------------------------------------------------------------------------------------------
 
-// 3 × 4 matrices [r00 r01 r02 t0, r10 ...]: local → world.
-const I = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
-function mul(a, b) {
-  const o = new Array(12);
-  for (let r = 0; r < 3; r++) {
-    for (let c = 0; c < 3; c++) o[r * 4 + c] = a[r * 4] * b[c] + a[r * 4 + 1] * b[4 + c] + a[r * 4 + 2] * b[8 + c];
-    o[r * 4 + 3] = a[r * 4] * b[3] + a[r * 4 + 1] * b[7] + a[r * 4 + 2] * b[11] + a[r * 4 + 3];
-  }
-  return o;
-}
-const move = ([x, y, z]) => [1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, z];
-function rot(axis, deg) {
-  const a = (deg * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
-  if (axis === 'x') return [1, 0, 0, 0, 0, c, -s, 0, 0, s, c, 0];
-  if (axis === 'y') return [c, 0, s, 0, 0, 1, 0, 0, -s, 0, c, 0];
-  return [c, -s, 0, 0, s, c, 0, 0, 0, 0, 1, 0];
-}
-const mirrorOf = (axis) => (axis === 'x' ? [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0] : axis === 'y' ? [1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0] : [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0]);
-// The inverse of a rotation (or mirror) and move: Rᵀ, -Rᵀt.
-function invert(m) {
-  const o = [m[0], m[4], m[8], 0, m[1], m[5], m[9], 0, m[2], m[6], m[10], 0];
-  for (let r = 0; r < 3; r++) o[r * 4 + 3] = -(o[r * 4] * m[3] + o[r * 4 + 1] * m[7] + o[r * 4 + 2] * m[11]);
-  return o;
-}
-const apply = (m, x, y, z) => [m[0] * x + m[1] * y + m[2] * z + m[3], m[4] * x + m[5] * y + m[6] * z + m[7], m[8] * x + m[9] * y + m[10] * z + m[11]];
-
 function copiesOf(n) {
   let list = [I];
   if (n.repeat) {
@@ -180,12 +177,6 @@ function copiesOf(n) {
   }
   if (n.mirror) list = [...list, ...list.map((m) => mul(mirrorOf(n.mirror), m))];
   return list;
-}
-
-function own(n) {
-  let m = n.at ? move(n.at) : I;
-  if (n.turn) m = mul(m, mul(rot('z', n.turn[2]), mul(rot('y', n.turn[1]), rot('x', n.turn[0]))));
-  return m;
 }
 
 // A part moved ({by: [x, y, z]}) or turned ({axis, angle (degrees, right-handed), about: [x, y, z]}) in the build's
@@ -218,17 +209,107 @@ export function strokeShape(part, hits, { r, strength = 0.5, carve = false, mirr
   return node;
 }
 
-// For the page's move and turn tools: a part's place as a 3 × 4 matrix (row by row), its parts, and a matrix's turn
-// back as [rx, ry, rz] in degrees (own()'s order: x, then y, then z).
-export const placing = {
-  own, mul, invert, rot, apply,
-  turnOf(m) {
-    const deg = (a) => Math.round(((a * 180) / Math.PI) * 100) / 100;
-    const sy = Math.max(-1, Math.min(1, -m[8]));
-    if (Math.abs(sy) > 0.99999) return [0, deg(Math.asin(sy)), deg(Math.atan2(-m[1], m[5]))];
-    return [deg(Math.atan2(m[9], m[10])), deg(Math.asin(sy)), deg(Math.atan2(m[4], m[0]))];
-  },
-};
+// ---- Library assets into shapes ----------------------------------------------------------------------------------------
+
+const MAX_MADE = 8000; // shapes in all once assets are made
+const r6 = (n) => Math.round(n * 1e6) / 1e6;
+const made = new Map(); // asset, settings and what it follows → {shapes, anchors, notes}, the latest used last
+
+// Every length of a shape times s.
+function scaled(n, s) {
+  if (s === 1) return n;
+  const o = { ...n }, V = (v) => v.map((c) => c * s);
+  for (const k of ['at', 'size', 'from', 'to']) if (Array.isArray(o[k])) o[k] = V(o[k]);
+  for (const k of ['r', 'r1', 'r2', 'R', 'h', 'round', 'blend', 'pitch', 'depth', 'stroke']) if (typeof o[k] === 'number') o[k] *= s;
+  if (n.shape === 'text') o.size = n.size * s;
+  for (const k of ['points', 'profile', 'outline']) if (o[k]) o[k] = o[k].map(V);
+  if (o.sections) o.sections = o.sections.map((q) => ({ at: V(q.at), size: V(q.size) }));
+  if (o.m) o.m = o.m.map((v, i) => (i % 4 === 3 ? v * s : v));
+  if (o.repeat?.step) o.repeat = { ...o.repeat, step: V(o.repeat.step) };
+  if (o.shapes) o.shapes = o.shapes.map((c) => scaled(c, s));
+  return o;
+}
+// What primitive() counts on, for shapes that come from an asset (not through normalizeBuild).
+function whole(n) {
+  const o = { ...n };
+  if (['box', 'cylinder', 'loft', 'extrude'].includes(o.shape)) o.round = o.round || 0;
+  if (o.shape === 'capsule') o.r2 = o.r2 ?? o.r;
+  if (o.shape === 'thread') o.depth = o.depth ?? 0.6134 * o.pitch;
+  if (o.shape === 'loft') { o.sections = o.sections.slice().sort((a, b) => a.at[2] - b.at[2]); o.round = Math.min(o.round, (o.sections[o.sections.length - 1].at[2] - o.sections[0].at[2]) / 2, ...[o.sections[0], o.sections[o.sections.length - 1]].flatMap((q) => q.size)); }
+  if (o.repeat && !Array.isArray(o.repeat.count)) o.repeat = { around: 'z', angle: 360, ...o.repeat };
+  if (o.shapes) o.shapes = o.shapes.map(whole);
+  return o;
+}
+
+// A checked recipe → the same with every asset made and every "on" placed: plain shapes only. → {build, notes}.
+export function resolveBuild(build) {
+  if (!build.parts.some((p) => p.shapes.some((n) => n.on || uses(n)))) return { build, notes: [] };
+  const notes = [], ready = new Map();
+  let total = 0;
+  // An asset by its node's name, in this part first, then in the others.
+  const find = (name, part) => { const all = [part, ...build.parts.filter((p) => p !== part)]; for (const p of all) { const n = p.shapes.find((q) => q.shape === 'asset' && q.name === name); if (n) return [n, p]; } return null; };
+  const say = (t) => { if (!notes.includes(t)) notes.push(t); };
+
+  // Where a node goes (its anchor, at and turn), and its anchor's size.
+  function place(n, part, trail) {
+    let base = I, size = null;
+    if (n.on) {
+      const cut = n.on.lastIndexOf('/'), name = n.on.slice(0, cut), anchor = n.on.slice(cut + 1), got = find(name, part);
+      if (!got || trail.includes(name)) say(`${n.name}: there's no library asset named "${name}" to go on.`);
+      else {
+        const host = asset(got[0], got[1], [...trail, name]), a = host.anchors[anchor] || host.anchors[Object.keys(host.anchors).find((k) => k.toLowerCase() === anchor.toLowerCase())];
+        if (!a) say(`${n.name}: ${name} has no anchor "${anchor}" (${Object.keys(host.anchors).join(', ') || 'none'}).`);
+        else { base = mul(host.m, a.m || own(a)); size = a.size ?? null; }
+      }
+    }
+    return { m: mul(base, own(n)), size };
+  }
+
+  function asset(n, part, trail = [n.name]) {
+    if (ready.has(n)) return ready.get(n);
+    const a = assetOf(n.asset), s = n.scale || 1;
+    let { m, size } = place(n, part, trail), of = null;
+    if (n.of) {
+      const got = find(n.of, part);
+      if (!got || trail.includes(n.of)) say(`${n.name}: there's no library asset named "${n.of}" for it to go with.`);
+      else { const host = asset(got[0], got[1], [...trail, n.of]); of = { asset: got[0].asset, set: fullSettings(assetOf(got[0].asset), got[0].set), size: host.size }; if (!n.on) m = mul(host.m, own(n)); }
+    }
+    const op = n.op || a.op || 'add', key = JSON.stringify([n.asset, n.set || 0, s, size, of, op]);
+    let out = made.get(key);
+    if (!out) {
+      const got = a.of && !of ? { shapes: [] } : a.make(fullSettings(a, n.set), { of, size: size === null ? null : size / s, op });
+      const anchors = Object.fromEntries(Object.entries(got.anchors || {}).map(([k, v]) => { const q = own(v); return [k, { m: q.map((c, i) => (i % 4 === 3 ? c * s : c)), size: v.size === undefined ? null : v.size * s }]; }));
+      out = { shapes: got.shapes.map((q) => scaled(whole(q), s)), anchors, notes: got.notes || [] };
+    }
+    made.delete(key); made.set(key, out);
+    while (made.size > 200) made.delete(made.keys().next().value);
+    for (const t of out.notes) say(`${n.name}: ${t}`);
+    const result = { ...out, m, size, op, joins: a.joins && op === 'add' };
+    ready.set(n, result);
+    return result;
+  }
+
+  const plain = (list, part) => list.flatMap((n) => {
+    const { on, of, asset: key, set, scale, at, turn, ...rest } = n;
+    if (n.shape !== 'asset') {
+      if (!on && !uses(n)) return [n];
+      const o = on ? { ...rest, m: place(n, part, []).m.map(r6) } : { ...n };
+      if (n.shapes) o.shapes = plain(n.shapes, part);
+      return [o];
+    }
+    const { shapes, m, op, joins } = asset(n, part);
+    if (!shapes.length) return [];
+    total += JSON.stringify(shapes).split('"shape":').length - 1;
+    if (total > MAX_MADE) { say(`${n.name}: too many shapes in all: left out.`); return []; }
+    const M = m.map(r6);
+    if (!joins) return [{ ...rest, shape: 'group', op, m: M, shapes }];
+    // One by one: each keeps what it does; the first blends as the recipe says.
+    return shapes.map((q, i) => ({ name: q.name, shape: 'group', op: q.op || 'add', blend: i || !n.blend ? q.blend || 0 : n.blend, m: M, ...(n.mirror ? { mirror: n.mirror } : {}), ...(n.repeat ? { repeat: n.repeat } : {}), shapes: [{ ...q, op: 'add', blend: 0 }] }));
+  });
+  const parts = build.parts.map((p) => ({ ...p, shapes: plain(p.shapes, p) })).filter((p) => p.shapes.length || say(`${p.name}: nothing is left of it.`));
+  return { build: { ...build, parts }, notes };
+}
+const uses = (n) => n.shape === 'asset' || Boolean(n.shapes?.some(uses));
 
 // A node in world space: {op, k, box: [min, max], copies: [{inv, f (prim) | list (group)}]}.
 function compile(n, parent) {
@@ -418,6 +499,19 @@ function primitive(n) {
         return (Math.sqrt(x2 * a2 * il2) + yy * rr) * il2 - r1;
       }, box];
     }
+    case 'thread': {
+      // Its profile in the plane through the axis: half a turn's worth, mirrored (crest P/8 wide, root P/4 or so). The
+      // helix makes the true distance a little less than the flat one: the lead's cosine at the root.
+      const P = n.pitch, R = n.r, D = n.depth, u1 = P / 16, u2 = Math.min(P * 0.45, Math.max(P * 0.3, u1 + D * 0.5774)), hh = n.h / 2, turn = (n.left ? -1 : 1) / (2 * Math.PI);
+      const dx = u2 - u1, l2 = dx * dx + D * D, tight = 1 / Math.sqrt(1 + (P / (2 * Math.PI * Math.max(0.2 * R, R - D))) ** 2);
+      return [(x, y, z) => {
+        const q = len2(x, y), w = z / P - Math.atan2(y, x) * turn, u = Math.abs(w - Math.round(w)) * P;
+        const t = Math.max(0, Math.min(1, ((u - u1) * dx + (R - q) * D) / l2)), flank = len2(u - u1 - t * dx, q - R + t * D);
+        const d = Math.min(flank, u < u1 ? Math.abs(q - R) : Infinity, u > u2 ? Math.abs(q - R + D) : Infinity);
+        const edge = u <= u1 ? R : u >= u2 ? R - D : R - ((u - u1) / dx) * D;
+        return extrudeD((q < edge ? -d : d) * tight, z, hh);
+      }, [[-R, -R, -hh], [R, R, hh]]];
+    }
     case 'torus': return [(x, y, z) => len2(len2(x, y) - n.R, z) - n.r, [[-n.R - n.r, -n.R - n.r, -n.r], [n.R + n.r, n.R + n.r, n.r]]];
     case 'lathe': {
       const p = n.profile.slice();
@@ -448,7 +542,8 @@ function primitive(n) {
 }
 
 // Smooth union (polynomial: never more than the true distance), and cut and intersect from it.
-const smin = (a, b, k) => { if (k <= 0) return Math.min(a, b); const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.min(a, b) - h * h * k * 0.25; };
+// (Both may be Infinity: nothing near.)
+const smin = (a, b, k) => { if (!(Math.abs(a - b) < k)) return Math.min(a, b); const h = (k - Math.abs(a - b)) / k; return Math.min(a, b) - h * h * k * 0.25; };
 const boxDist = (b, x, y, z) => len3(Math.max(b[0][0] - x, 0, x - b[1][0]), Math.max(b[0][1] - y, 0, y - b[1][1]), Math.max(b[0][2] - z, 0, z - b[1][2]));
 
 // The distance at a point from a list of nodes, exact within `far` of the surface; beyond it, possibly less than the
@@ -494,12 +589,13 @@ const partFrame = (p) => own(p);
 // The grid cell for a recipe at a detail: the biggest part's longest side, or for many parts the side of a cube as big
 // as all their boxes together, whichever is more, over DETAIL's cells. Only the parts' own shapes count, not
 // where they are, so moving a part never changes the grid (and its mesh can be kept).
+const least = (detail) => (detail === 'fine' ? 0.05 : 0.08); // finer than this no service prints
 export function cellFor(build, detail = build.detail) {
   const boxes = build.parts.map((p) => boxOf(p.shapes.map((n) => compile(n, I))));
   const side = (b) => Math.max(b[1][0] - b[0][0], b[1][1] - b[0][1], b[1][2] - b[0][2]);
   const bulk = boxes.reduce((v, b) => v + (b[1][0] - b[0][0]) * (b[1][1] - b[0][1]) * (b[1][2] - b[0][2]), 0);
   const longest = Math.max(1, ...boxes.map(side), boxes.length > 1 ? Math.cbrt(bulk) : 0);
-  return Math.min(2, Math.max(0.05, longest / (DETAIL[detail] || DETAIL.normal)));
+  return Math.min(2, Math.max(least(detail), longest / (DETAIL[detail] || DETAIL.normal)));
 }
 // A part's own cell: the build's, or finer when it asks (its longest side over its own detail's cells; coarser grids
 // than normal, the first look's, keep the same share).
@@ -507,7 +603,7 @@ export function cellOf(part, cell, detail) {
   if (!part.detail) return cell;
   const b = boxOf(part.shapes.map((n) => compile(n, I))), longest = Math.max(1, b[1][0] - b[0][0], b[1][1] - b[0][1], b[1][2] - b[0][2]);
   const own = longest / DETAIL[part.detail] * Math.max(1, DETAIL.normal / (DETAIL[detail] || DETAIL.normal));
-  return Math.min(cell, Math.max(0.05, own));
+  return Math.min(cell, Math.max(least(part.detail === 'fine' ? 'fine' : detail), own));
 }
 function boxOf(list) {
   const b = [[Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]];
@@ -528,7 +624,17 @@ function nearby(list, cell) {
       last = blocks.get(key);
       if (!last) {
         const cx = (i + 0.5) * size, cy = (j + 0.5) * size, cz = (k + 0.5) * size, most = corner + reach + K;
-        last = list.filter((n) => n.op === 'intersect' || (boxDist(n.box, cx, cy, cz) < most + n.k && nodeD(n, cx, cy, cz, Infinity) < most + n.k));
+        const short = (all) => all.flatMap((n) => {
+          if (n.op === 'intersect') return [n];
+          if (boxDist(n.box, cx, cy, cz) >= most + n.k) return [];
+          // Its copies one by one, and what's inside a group by the same rule.
+          const copies = n.copies.flatMap((c) => {
+            const d = c.f ? c.f(...apply(c.inv, cx, cy, cz), Infinity) : fold(c.list, cx, cy, cz, Infinity);
+            return d < most + n.k ? [c.f ? c : { list: short(c.list) }] : [];
+          });
+          return copies.length ? [{ ...n, copies }] : [];
+        });
+        last = short(list);
         blocks.set(key, last);
       }
       lastKey = key;
@@ -601,8 +707,8 @@ export function fitNotes(build, positions) {
 
 // A checked recipe → {parts: [{name, color, positions}], notes, cell}. Every part's mesh is closed. detail overrides
 // the recipe's own (the view shows a coarse 'preview' first).
-export function makeBuild(build, detail = build.detail) {
-  const cell = cellFor(build, detail), notes = [];
+export function makeBuild(recipe, detail = recipe.detail) {
+  const { build, notes } = resolveBuild(recipe), cell = cellFor(build, detail);
   const parts = build.parts.map((p) => {
     const made = makePart(p, cellOf(p, cell, detail));
     notes.push(...made.notes);
@@ -624,7 +730,7 @@ function widest(list) {
 
 // A checked part's signed distance at a point of the build (negative inside; its at and turn applied), for checks.
 export function distanceOf(part) {
-  const list = part.shapes.map((n) => compile(n, own(part)));
+  const list = (resolveBuild({ parts: [part] }).build.parts[0]?.shapes || []).map((n) => compile(n, own(part)));
   return (x, y, z) => fold(list, x, y, z, Infinity);
 }
 
@@ -1202,7 +1308,8 @@ const keyOf = (p, cell) => cell.toFixed(5) + JSON.stringify(p.shapes);
 
 // prefer: a finer detail to use where it's kept already (after a move or a brush stroke, the parts not changed come
 // back at once, at the detail they were). `whole`: every part came at `prefer`.
-export async function makeBuildAsync(build, detail, prefer = null) {
+export async function makeBuildAsync(recipe, detail, prefer = null) {
+  const { build, notes } = resolveBuild(recipe);
   const cell = cellFor(build, detail), fine = prefer ? cellFor(build, prefer) : 0;
   const cells = build.parts.map((p) => cellOf(p, cell, detail)), keys = build.parts.map((p, i) => keyOf(p, cells[i]));
   const best = fine ? build.parts.map((p) => keyOf(p, cellOf(p, fine, prefer))) : [];
@@ -1213,7 +1320,6 @@ export async function makeBuildAsync(build, detail, prefer = null) {
     const made = await partsElsewhere(missing.map(([, p]) => p));
     missing.forEach(([k], i) => kept.set(k, made[i]));
   }
-  const notes = [];
   const parts = build.parts.map((p, i) => {
     const m = kept.get(keys[i]);
     kept.delete(keys[i]); kept.set(keys[i], m);
