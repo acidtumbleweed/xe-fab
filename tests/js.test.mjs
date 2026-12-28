@@ -14,6 +14,7 @@ import { readModel, splitBodies } from '../public/js/import.js';
 import { cellFor, distanceOf, makeBuild, makeBuildAsync, movedPart, normalizeBuild, piecesOf, placing, simplify, strokeShape, surface } from '../public/js/sculpt.js';
 import { assets, assetOf, checkSettings, fullSettings, libraryGuide } from '../public/js/library/index.js';
 import { ARMS, CLOTHES, HANDS, POSES, bodyShapes } from '../public/js/library/body.js';
+import { reliefOf } from '../public/js/library/relief.js';
 import { jewelleryShapes } from '../public/js/library/jewellery.js';
 import { HEADWEAR } from '../public/js/library/headwear.js';
 import { SHELVES, THINGS, found, pictureOf } from '../public/js/library/shelf.js';
@@ -851,6 +852,17 @@ test('assistant: the figure in its instructions is made as written', async () =>
   assert.deepEqual([...problems, ...notes], []);
   assert.deepEqual(plain.parts.map((p) => p.figure), raw.parts.map(() => plain.parts[0].figure));
   assert.ok(plain.parts[0].figure && libraryGuide().length < 60000);
+});
+test('library: folds are round everywhere: no crease along them, at their ends or where they meet', () => {
+  const line = (y, r) => [...Array(9)].map((_, i) => [i - 4, y + 0.3 * Math.sin(i), 0, r * (0.25 + 0.75 * Math.sin((Math.PI * i) / 8))]);
+  const { f, most } = reliefOf([{ kind: 'folds', paths: [line(0, 1), line(1.9, 0.7), line(-0.8, 0.5)], ease: 0.5, r: 1, depth: 0.6 }]), h = 0.1; // (about a third of a grid cell for folds this size)
+  let top = 0, bend = 0;
+  for (const [ax, ay] of [[0, 1], [1, 0], [0.7, 0.7]]) for (let k = -5; k <= 5; k++) for (let u = -7; u < 7; u += 0.03) {
+    const g = (v) => f(ax * v + (ax ? 0 : k * 0.7) + 0.013, ay * v + (ay ? 0 : k * 0.5) + 0.007, 0), a = g(u - h), b = g(u), c = g(u + h);
+    top = Math.max(top, b); bend = Math.max(bend, Math.abs(a - 2 * b + c) / h);
+  }
+  assert.ok(top > 0.4 && top <= most, `${top}`);
+  assert.ok(bend < 0.3, `the slope changes by ${bend} in ${h} mm`);
 });
 test('library: steep reliefs (fur, folds) leave no hole, nor does one that stands out of its box', async () => {
   const { build } = await resolved([{ name: 'A', shapes: [body({ height: 60 })] }, { name: 'Fur', shapes: [asset('F', 'people/clothes', { of: 'Body', set: { wear: ['fur collar'] } })] }, { name: 'Sack', shapes: [asset('S', 'props/sack', { set: { height: 20 } })] }, { name: 'Tray', shapes: [asset('T', 'props/tray', { set: { hand: 14 } })] }]);

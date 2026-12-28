@@ -324,13 +324,15 @@ export function resolveBuild(build) {
 const uses = (n) => n.shape === 'asset' || Boolean(n.shapes?.some(uses));
 
 // A node in world space: {op, k, box: [min, max], copies: [{inv, f (prim) | list (group)}]}.
-// A layer's folds set on its surface: each point of their paths moved to the nearest place on it.
+// A layer's folds set on its surface: each point of their paths moved to the nearest place on it, with the way out there
+// and how fast the layer's distance grows that way (under 1 round the hips: a fold would stand out that much further).
 function seated(relief, list, g, m, inv) {
   const f = (x, y, z) => fold(list, x, y, z, Infinity) - g;
   return relief.map((r) => (r.kind !== 'folds' ? r : { ...r, paths: r.paths.map((p) => p.map(([x, y, z, w]) => {
     let q = apply(m, x, y, z);
     for (let i = 0; i < 6; i++) { const d = gradient(f, ...q, 0.05, Infinity); if (!Number.isFinite(d) || Math.abs(d) < 0.03) break; const s = Math.max(-8, Math.min(8, d)); q = q.map((v, a) => v - s * G[a]); }
-    return [...apply(inv, ...q), w];
+    gradient(f, ...q, 0.05, Infinity); const n = [G[0], G[1], G[2]], e = 0.15, rate = (f(...q.map((v, a) => v + e * n[a])) - f(...q.map((v, a) => v - e * n[a]))) / (2 * e), o = apply(inv, ...q), top = apply(inv, ...q.map((v, a) => v + n[a]));
+    return [...o, w, ...top.map((v, a) => v - o[a]), Number.isFinite(rate) ? Math.max(0.35, Math.min(1, rate)) : 1];
   })) }));
 }
 let gridCell = 0; // the grid a part is being made on: grain finer than it is left out
@@ -749,6 +751,8 @@ function swept({ verts, tris }, cell, filled = false) {
   return { verts: Float64Array.from(V), tris: Int32Array.from(T) };
 }
 
+// Cloth: long soft curves, where big triangles show as flat patches.
+const soft = (list) => list.some((n) => n.relief?.some((r) => r.kind === 'folds') || (n.shapes && soft(n.shapes)));
 const fills = (list) => list.some((n) => n.filled || n.shape === 'face' || (n.shapes && fills(n.shapes)));
 
 // One part's mesh in its own frame at a cell: {positions, normals (the shapes' own, for shading), notes}.
@@ -756,8 +760,8 @@ export function makePart(part, cell) {
   gridCell = cell;
   let list; try { list = part.shapes.map((n) => compile(n, I)); } finally { gridCell = 0; }
   // Values past `far` are only bounds; a later blend wider than the gap would carry that to the surface.
-  const f = nearby(list, cell), tol = Math.max(0.006, Math.min(0.03, cell * (part.detail === 'fine' ? 0.05 : 0.12)));
-  const positions = settle(simplify(sharpen(swept(surface(f, boxOf(list), cell), cell, !!part.figure || fills(part.shapes)), f, cell), tol, f, 4 * cell), f, cell, tol);
+  const f = nearby(list, cell), cloth = soft(part.shapes), tol = Math.max(0.006, Math.min(0.03, cell * (part.detail === 'fine' ? 0.05 : 0.12))) * (cloth ? 0.3 : 1);
+  const positions = settle(simplify(sharpen(swept(surface(f, boxOf(list), cell), cell, !!part.figure || fills(part.shapes)), f, cell, cloth ? 0.55 : 0.88), tol, f, 4 * cell), f, cell, tol);
   const normals = shapeNormals(positions, f, cell);
   const notes = [];
   if (!positions.length) notes.push(`${part.name}: nothing is left of it (cut away, or its shapes don't overlap what they intersect).`);
@@ -1041,7 +1045,9 @@ function gradient(f, x, y, z, e, far) {
 // round every crease move to where the surfaces on its sides meet: the least-squares point of the planes the triangles
 // round it touch the shape in (their middles brought onto it). Smooth places are left as they are. The triangles stay
 // the same, only points move, so the mesh stays closed; a move that turns a triangle over is taken back.
-export function sharpen({ verts, tris }, f, h) {
+// crease: the least cosine between a triangle's corners that isn't one (cloth turns further than most within a cell, and
+// its folds aren't creases: sharpened, they come out as teeth).
+export function sharpen({ verts, tris }, f, h, crease = 0.88) {
   const nv = verts.length / 3, nt = tris.length / 3, e = h * 0.02, far = 2 * h;
   const N = new Float32Array(nv * 3);
   // The shape's own direction only where the triangles round a point turn at all (10 degrees; tiny ones don't count):
@@ -1063,7 +1069,7 @@ export function sharpen({ verts, tris }, f, h) {
   const dotN = (a, b) => N[a * 3] * N[b * 3] + N[a * 3 + 1] * N[b * 3 + 1] + N[a * 3 + 2] * N[b * 3 + 2];
   for (let t = 0; t < tris.length; t += 3) {
     const a = tris[t], b = tris[t + 1], c = tris[t + 2];
-    if (Math.min(dotN(a, b), dotN(b, c), dotN(c, a)) > 0.88) continue;
+    if (Math.min(dotN(a, b), dotN(b, c), dotN(c, a)) > crease) continue;
     for (const v of [a, b, c]) if (at[v] < 0) { at[v] = points.length; points.push(v); }
   }
   if (!points.length) return { verts, tris };

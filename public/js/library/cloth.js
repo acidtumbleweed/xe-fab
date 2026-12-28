@@ -58,7 +58,7 @@ export function torsoFolds(sk, F, { r, waist, seed = 1 }) {
     out.push([0, 0.25, 0.5, 0.75, 1].map((u) => on(lerp(a[0], b[0], u), lerp(a[1], b[1], u ** 0.6), lerp(a[2], b[2], u) - k(0.012) * sin(PI * u), r * (0.25 + 0.75 * sin(PI * min(1, 0.15 + u * 0.85)) ** 0.8))));
   }
   // Gathered in at the waist: up from it, each its own length.
-  if (waist) { const n = 15; for (let i = 0; i < n; i++) { const w = ((i + 0.8 * rnd()) / n) * 2 * PI, l = C * (0.16 + 0.32 * rnd()), z0 = -D.waist * 0.2, lean = (rnd() - 0.5) * 0.45; out.push([0, 0.3, 0.6, 1].map((u) => { const [x, f, b] = girth(chest.rows, z0 + (l - z0) * u), a = w + lean * u; return on(cos(a) * x, sin(a) * (sin(a) < 0 ? f : b), z0 + (l - z0) * u, r * lerp(1.05, 0.25, u)); })); } }
+  if (waist) { const n = 15; for (let i = 0; i < n; i++) { const w = ((i + 0.8 * rnd()) / n) * 2 * PI, l = C * (0.16 + 0.32 * rnd()), z0 = -D.waist * 0.2, lean = (rnd() - 0.5) * 0.45; out.push([0, 0.3, 0.6, 1].map((u) => { const [x, f, b] = girth(chest.rows, z0 + (l - z0) * u), a = w + lean * u; return on(cos(a) * x, sin(a) * (sin(a) < 0 ? f : b), z0 + (l - z0) * u, r * lerp(1.05, 0.25, u) * (u ? 1 : 0.2)); })); } }
   // Pressed together on each side of the waist.
   for (const s of [0, PI]) for (let i = 0; i < 2; i++) { const z = C * (0.1 + 0.13 * i + 0.05 * rnd()), t = C * 0.06 * (rnd() - 0.5); out.push(round(chest, sk.chest, (u) => s + 1.1 * (2 * u - 1), (u) => z + t * (2 * u - 1) - C * 0.05 * abs(2 * u - 1), r)); }
   return out;

@@ -6,7 +6,6 @@
 // Lengths in millimetres; m: the frame, of the group's own.
 
 import { invert } from '../places.js';
-import { strands } from './surface.js';
 
 const { min, max, abs, sqrt, floor } = Math, ease = (t) => { t = max(0, min(1, t)); return t * t * (3 - 2 * t); };
 
@@ -17,25 +16,62 @@ function noise(x, y, z) {
   return mix(mix(mix(hash(i, j, k), hash(i + 1, j, k), u), mix(hash(i, j + 1, k), hash(i + 1, j + 1, k), u), v), mix(mix(hash(i, j, k + 1), hash(i + 1, j, k + 1), u), mix(hash(i, j + 1, k + 1), hash(i + 1, j + 1, k + 1), u), v), w);
 }
 
+// Folds: along each path a rise with a round crest and a soft foot, fading out at its ends. It keeps its width there (a
+// ridge that narrows to nothing is finer than any grid, and comes out as teeth), and folds that meet melt together.
+function softFolds(r) {
+  const S = [], reach = 1.95, least = 0.72 * r.r, W = 5; // a point: [x, y, z, half width, rise]
+  r.paths.forEach((path, own) => {
+    const p = evened(path), n = p.length, most = max(...p.map((q) => q[3]), 1e-9), full = 1.2 * min(1, most / r.r) ** 0.6;
+    const at = p.map((q) => {
+      // Where the way out turns fast along the path it runs through a crease (an armpit, a bent elbow): it fades there.
+      const calm = q.length > 4 ? ease((sqrt(q[4] ** 2 + q[5] ** 2 + q[6] ** 2) - 0.6) / 0.3) : 1;
+      return [q[0], q[1], q[2], reach * max(least, q[3]), full * ease((q[3] / most - 0.2) / 0.7) * (q[7] ?? 1) * calm];
+    });
+    const go = (i, t) => { const a = at[max(0, i - 1)], b = at[i], c = at[min(n - 1, i + 1)], d = at[min(n - 1, i + 2)]; return b.map((v, k) => { const q = 0.5 * (2 * v + (c[k] - a[k]) * t + (2 * a[k] - 5 * v + 4 * c[k] - d[k]) * t * t + (3 * v - a[k] - 3 * c[k] + d[k]) * t * t * t); return k > 2 ? max(0, q) : q; }); };
+    let last = at[0]; for (let i = 0; i < n - 1; i++) for (let k = 1; k <= 4; k++) { const q = go(i, k / 4); S.push([...last, ...q, own]); last = q; }
+  });
+  // Which pieces are near a place: lists on a coarse grid.
+  const size = max(1e-6, reach * r.r * 1.2), near = new Map(), key = (i, j, k) => (i + 512) * 1048576 + (j + 512) * 1024 + k + 512;
+  S.forEach((q, n) => {
+    const w = max(q[3], q[W + 3]), lo = [0, 1, 2].map((a) => floor((min(q[a], q[a + W]) - w) / size)), hi = [0, 1, 2].map((a) => floor((max(q[a], q[a + W]) + w) / size));
+    for (let i = lo[0]; i <= hi[0]; i++) for (let j = lo[1]; j <= hi[1]; j++) for (let k = lo[2]; k <= hi[2]; k++) { const id = key(i, j, k), L = near.get(id); if (L) L.push(n); else near.set(id, [n]); }
+  });
+  return [(x, y, z) => {
+    const L = near.get(key(floor(x / size), floor(y / size), floor(z / size))); if (!L) return 0;
+    let sum = 0, own = -1, best = 0; // (pieces are in order, so those of one path come together: its nearest counts)
+    for (const n of L) {
+      const q = S[n], ex = q[W] - q[0], ey = q[W + 1] - q[1], ez = q[W + 2] - q[2], px = x - q[0], py = y - q[1], pz = z - q[2], t = max(0, min(1, (px * ex + py * ey + pz * ez) / (ex * ex + ey * ey + ez * ez || 1)));
+      const dx = px - t * ex, dy = py - t * ey, dz = pz - t * ez, w = q[3] + t * (q[W + 3] - q[3]), ww = w * w;
+      if (q[2 * W] !== own) { sum += best ** 1.5; best = 0; own = q[2 * W]; }
+      const u = 1 - (dx * dx + dy * dy + dz * dz) / ww;
+      if (u > 0) best = max(best, u * u * u * (q[4] + t * (q[W + 4] - q[4])));
+    }
+    return r.depth * MELT * (1 - Math.exp(-((sum + best ** 1.5) ** (2 / 3)) / MELT));
+  }, r.depth * MELT];
+}
+const MELT = 1.6; // how far folds on top of each other can rise, in depths
+// A path's points moved a little toward their neighbours: set on a garment one by one, they can step.
+const evened = (p) => { for (let k = 0; k < 2; k++) p = p.map((q, i) => (i && i < p.length - 1 ? q.map((v, a) => (a === 3 || a === 7 ? v : 0.5 * v + 0.25 * (p[i - 1][a] + p[i + 1][a]))) : q)); return p; };
+
 const KINDS = {
   crisp: () => [() => 0, 0], // nothing on the surface: only asks for a grid fine enough for plate's edges (its cells `size`), in a draft too
-  folds(r) { const S = strands(r.paths, r.ease); return [(x, y, z) => { const s = S.f(x, y, z, 0); return s >= 0 ? 0 : r.depth * ease(-s / r.r); }, r.depth]; },
+  folds: softFolds,
   band(r) {
     const i = invert(r.m), half = r.width / 2, soft = r.soft || 0;
     return [(X, Y, Z) => {
       const z = i[8] * X + i[9] * Y + i[10] * Z + i[11] - r.z, a = abs(z); if (a > half) return 0;
-      const x = i[0] * X + i[1] * Y + i[2] * Z + i[3], y = i[4] * X + i[5] * Y + i[6] * Z + i[7]; if (r.reach && x * x + y * y > r.reach * r.reach) return 0;
-      if (soft) return r.depth * ease(1 - a / half);
-      let h = r.depth * ease((half - a) / (0.55 * half));
+      const x = i[0] * X + i[1] * Y + i[2] * Z + i[3], y = i[4] * X + i[5] * Y + i[6] * Z + i[7]; const near = r.reach ? ease((1 - sqrt(x * x + y * y) / r.reach) / 0.28) : 1; if (!near) return 0; // (what's beside a sleeve doesn't get its hem)
+      if (soft) return r.depth * near * ease(1 - a / half);
+      let h = r.depth * ease((half - a) / (0.75 * half));
       if (r.stitch) { const w = Math.atan2(y, x) * sqrt(x * x + y * y) / r.stitch, u = abs(w - Math.round(w)); h -= 0.7 * r.depth * ease(1 - a / (0.3 * half)) * ease((0.36 - u) / 0.12); }
-      return h;
+      return h * near;
     }, r.depth];
   },
   collar(r) {
     const i = invert(r.m), [ax, ay, az] = r.from, ex = r.to[0] - ax, ey = r.to[1] - ay, ez = r.to[2] - az, ee = ex * ex + ey * ey + ez * ez;
     return [(X, Y, Z) => {
       const x = i[0] * X + i[1] * Y + i[2] * Z + i[3] - ax, y = i[4] * X + i[5] * Y + i[6] * Z + i[7] - ay, z = i[8] * X + i[9] * Y + i[10] * Z + i[11] - az, t = max(0, min(1, (x * ex + y * ey + z * ez) / ee));
-      const d = sqrt((x - t * ex) ** 2 + (y - t * ey) ** 2 + (z - t * ez) ** 2) - r.r - t * (r.r2 - r.r); return d > r.width ? 0 : r.depth * ease((r.width - d) / (0.25 * r.width));
+      const d = sqrt((x - t * ex) ** 2 + (y - t * ey) ** 2 + (z - t * ez) ** 2) - r.r - t * (r.r2 - r.r); return d > r.width ? 0 : r.depth * ease((r.width - d) / (0.5 * r.width));
     }, r.depth];
   },
   weave(r) { const k = Math.PI / r.size; return [(x, y, z) => { const u = x + 0.35 * y, v = z + 0.2 * y, a = Math.sin(k * u + 0.35 * Math.sin(k * v * 0.21)), b = Math.sin(k * v); return r.depth * a * b; }, r.depth]; },
@@ -44,7 +80,7 @@ const KINDS = {
     const q = 1 / r.size, c = q * 0.6, w = 0.55;
     return [(X, Y, Z) => {
       const a = noise(X * c + 9.1, Y * c, Z * c), b = noise(X * c, Y * c + 5.7, Z * c), x = 0.8 * X + 0.6 * Y, y = 0.48 * Y - 0.64 * X * 0.75 + 0.6 * Z, z = 0.8 * Z - 0.36 * Y + 0.48 * X;
-      const n = abs(noise(x * q + w * a, y * q + w * b, z * q - w * a)); return -r.depth * ease(1 - n / 0.16) * ease(0.45 + 1.1 * a);
+      const n = abs(noise(x * q + w * a, y * q + w * b, z * q - w * a)); return -r.depth * ease(1 - n / 0.27) * ease(0.35 + 0.9 * a);
     }, 0];
   },
   // Rings linked in rows (mail): each row's bumps halfway between those of the next.
@@ -69,7 +105,8 @@ const GRAIN = new Set(['weave', 'leather', 'dents', 'mail', 'scales']), FINE = {
 
 // → {f(x, y, z), most}: most is the furthest it stands out. cell: the grid it'll be made on.
 export function reliefOf(list, cell = 0) {
-  const all = list.filter((r) => !(GRAIN.has(r.kind) && r.size < 2.4 * cell) && !(r.paths && !r.paths.length)).map((r) => KINDS[r.kind](r));
+  // (stitches finer than the grid would only roughen the hem)
+  const all = list.map((r) => (r.stitch && r.stitch < 3.2 * cell ? { ...r, stitch: 0 } : r)).filter((r) => !(GRAIN.has(r.kind) && r.size < 2.4 * cell) && !(r.paths && !r.paths.length)).map((r) => KINDS[r.kind](r));
   return { f: (x, y, z) => { let h = 0; for (const [f] of all) h += f(x, y, z); return h; }, most: all.reduce((n, [, m]) => n + m, 0) };
 }
 export const scaledRelief = (list, s) => list.map((r) => {

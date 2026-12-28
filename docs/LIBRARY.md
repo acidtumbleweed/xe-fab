@@ -88,6 +88,10 @@ photorealistic in form.
 
 - `relief.js`: what a layer's surface does on top of its shape: folds, hems, stitches, weave, leather, mail, scales,
   quilting, fur, dents. `cloth.js` says where folds run on a posed body; sculpt.js sets them on the garment's surface.
+- Folds must stay smooth (the user saw them as jagged): `softFolds` gives each a round crest, a foot that starts at
+  nothing, a width it keeps to its ends, and melts neighbours together. A ridge or valley that turns within a cell or
+  two comes out as teeth. Cloth parts (`soft`) are thinned less and sharpened only at real edges, or they show flat
+  patches. Stitches finer than the grid are left out. Compare close-ups before and after touching any of it.
 - Plate armour is rigid forms of its own (lofts in the body's frames), never a grown layer: grown, it looked like cloth.
   `{kind: 'crisp', size}` asks for a grid fine enough for its edges, in a draft too.
 - Garments in different parts know each other (`worn`): a belt goes over whatever is under it.
