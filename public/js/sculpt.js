@@ -254,6 +254,10 @@ export function resolveBuild(build) {
   // An asset by its node's name, in this part first, then in the others.
   const find = (name, part) => { const all = [part, ...build.parts.filter((p) => p !== part)]; for (const p of all) { const n = p.shapes.find((q) => q.shape === 'asset' && q.name === name); if (n) return [n, p]; } return null; };
   const say = (t) => { if (!notes.includes(t)) notes.push(t); };
+  // Parts one figure is made of, one for each colour (its skin, hair, clothes, what it holds): they run into each other
+  // on purpose and print as one. A hand sized to hold something (grip_holds) holds a thing made apart.
+  const same = new Map(build.parts.map((p) => [p, p])), root = (p) => { while (same.get(p) !== p) p = same.get(p); return p; };
+  const join = (part, [host, other], anchor = '') => { if (assetOf(host.asset)?.pack.one && !(host.set?.grip_holds && /hand$/i.test(anchor))) same.set(root(part), root(other)); };
 
   // Where a node goes (its anchor, at and turn), and its anchor's size.
   function place(n, part, trail) {
@@ -262,6 +266,7 @@ export function resolveBuild(build) {
       const cut = n.on.lastIndexOf('/'), name = n.on.slice(0, cut), anchor = n.on.slice(cut + 1), got = find(name, part);
       if (!got || trail.includes(name)) say(`${n.name}: there's no library asset named "${name}" to go on.`);
       else {
+        join(part, got, anchor);
         const host = asset(got[0], got[1], [...trail, name]), a = host.anchors[anchor] || host.anchors[Object.keys(host.anchors).find((k) => k.toLowerCase() === anchor.toLowerCase())];
         if (!a) say(`${n.name}: ${name} has no anchor "${anchor}" (${Object.keys(host.anchors).join(', ') || 'none'}).`);
         else { base = mul(host.m, a.m || own(a)); size = a.size ?? null; ground = a.ground ?? null; }
@@ -277,7 +282,7 @@ export function resolveBuild(build) {
     if (n.of) {
       const got = find(n.of, part);
       if (!got || trail.includes(n.of)) say(`${n.name}: there's no library asset named "${n.of}" for it to go with.`);
-      else { const host = asset(got[0], got[1], [...trail, n.of]); of = { asset: got[0].asset, set: fullSettings(assetOf(got[0].asset), got[0].set), size: host.size, others: build.parts.flatMap((p) => p.shapes).filter((q) => q !== n && q.asset === n.asset && q.of === n.of).map((q) => q.set || {}), along: build.parts.flatMap((p) => p.shapes).filter((q) => q.of === n.of && q.asset !== n.asset && assetOf(q.asset)).map((q) => ({ asset: q.asset, set: fullSettings(assetOf(q.asset), q.set) })) }; if (!n.on) m = mul(host.m, own(n)); }
+      else { join(part, got); const host = asset(got[0], got[1], [...trail, n.of]); of = { asset: got[0].asset, set: fullSettings(assetOf(got[0].asset), got[0].set), size: host.size, others: build.parts.flatMap((p) => p.shapes).filter((q) => q !== n && q.asset === n.asset && q.of === n.of).map((q) => q.set || {}), along: build.parts.flatMap((p) => p.shapes).filter((q) => q.of === n.of && q.asset !== n.asset && assetOf(q.asset)).map((q) => ({ asset: q.asset, set: fullSettings(assetOf(q.asset), q.set) })) }; if (!n.on) m = mul(host.m, own(n)); }
     }
     const op = n.op || a.op || 'add', key = JSON.stringify([n.asset, n.set || 0, s, size, ground, of, op]);
     let out = made.get(key);
@@ -311,7 +316,9 @@ export function resolveBuild(build) {
     // One by one: each keeps what it does; the first blends as the recipe says.
     return shapes.map((q, i) => ({ name: q.name, shape: 'group', op: q.op || 'add', blend: i || !n.blend ? q.blend || 0 : n.blend, m: M, ...(n.mirror ? { mirror: n.mirror } : {}), ...(n.repeat ? { repeat: n.repeat } : {}), shapes: [{ ...q, op: 'add', blend: 0 }] }));
   });
-  const parts = build.parts.map((p) => ({ ...p, shapes: plain(p.shapes, p) })).filter((p) => p.shapes.length || say(`${p.name}: nothing is left of it.`));
+  const plainParts = build.parts.map((p) => ({ ...p, shapes: plain(p.shapes, p) }));
+  build.parts.forEach((p, i) => { const r = root(p), n = build.parts.filter((q) => root(q) === r).length; if (n > 1) plainParts[i].figure = build.parts.indexOf(r) + 1; });
+  const parts = plainParts.filter((p) => p.shapes.length || say(`${p.name}: nothing is left of it.`));
   return { build: { ...build, parts }, notes };
 }
 const uses = (n) => n.shape === 'asset' || Boolean(n.shapes?.some(uses));
@@ -750,12 +757,12 @@ export function makePart(part, cell) {
   let list; try { list = part.shapes.map((n) => compile(n, I)); } finally { gridCell = 0; }
   // Values past `far` are only bounds; a later blend wider than the gap would carry that to the surface.
   const f = nearby(list, cell), tol = Math.max(0.006, Math.min(0.03, cell * (part.detail === 'fine' ? 0.05 : 0.12)));
-  const positions = settle(simplify(sharpen(swept(surface(f, boxOf(list), cell), cell, fills(part.shapes)), f, cell), tol, f, 4 * cell), f, cell, tol);
+  const positions = settle(simplify(sharpen(swept(surface(f, boxOf(list), cell), cell, !!part.figure || fills(part.shapes)), f, cell), tol, f, 4 * cell), f, cell, tol);
   const normals = shapeNormals(positions, f, cell);
   const notes = [];
   if (!positions.length) notes.push(`${part.name}: nothing is left of it (cut away, or its shapes don't overlap what they intersect).`);
   const pieces = piecesOf(positions);
-  if (pieces > 1) notes.push(`${part.name} comes out as ${pieces} separate pieces: overlap its shapes to join them, or make each a part of its own.`);
+  if (pieces > 1 && !part.figure) notes.push(`${part.name} comes out as ${pieces} separate pieces: overlap its shapes to join them, or make each a part of its own.`);
   return { positions, normals, notes };
 }
 
@@ -776,9 +783,41 @@ export function turned(normals, part) {
 }
 
 // What the parts as placed do to each other: overlaps and touches (see fits).
-export function fitNotes(build, positions) {
+export function fitNotes(build, positions, final = true) {
   const compiled = build.parts.map((p) => ({ p, list: p.shapes.map((n) => compile(n, partFrame(p))) }));
-  return fits(compiled, positions.map((pos) => ({ positions: pos })), compiled.map(({ list }) => boxOf(list)));
+  const parts = positions.map((pos) => ({ positions: pos })), boxes = compiled.map(({ list }) => boxOf(list));
+  return [...(final ? loose(compiled, parts, boxes) : []), ...fits(compiled, parts, boxes)];
+}
+
+// What a figure in several parts (resolveBuild's `figure`) has floating free: a piece that runs into nothing else of it.
+function loose(compiled, parts, boxes) {
+  const out = [], near = (a, b) => [0, 1, 2].every((k) => a[0][k] <= b[1][k] && b[0][k] <= a[1][k]);
+  for (const figure of new Set(compiled.map(({ p }) => p.figure).filter(Boolean))) {
+    const bits = compiled.flatMap(({ p }, i) => (p.figure === figure ? pieces(parts[i].positions).map((points) => ({ i, points, n: points.length, box: [0, 1].map((e) => [0, 1, 2].map((k) => points.reduce((m, q) => (e ? Math.max(m, q[k]) : Math.min(m, q[k])), e ? -Infinity : Infinity))) })) : []));
+    const up = bits.map((_, b) => b), find = (a) => { while (up[a] !== a) a = up[a]; return a; }, far = (q, r) => (q[0] - r[0]) ** 2 + (q[1] - r[1]) ** 2 + (q[2] - r[2]) ** 2;
+    bits.forEach((bit, b) => {
+      const step = Math.max(1, Math.floor(bit.n / 1500));
+      for (const j of new Set(bits.map((q) => q.i))) {
+        const others = bits.map((q, o) => o).filter((o) => bits[o].i === j && near(bits[o].box, bit.box));
+        if (j === bit.i || !others.length || !near(boxes[j], bit.box)) continue;
+        for (let v = 0; v < bit.n && others.some((o) => find(o) !== find(b)); v += step) {
+          const q = bit.points[v];
+          if (fold(compiled[j].list, ...q, 1 + widest(compiled[j].list)) > -0.02) continue;
+          let best = others[0], least = Infinity; // (which of that part's pieces it is in: the one with a point nearest)
+          if (others.length > 1) for (const o of others) for (let w = 0, s = Math.max(1, Math.floor(bits[o].n / 300)); w < bits[o].n; w += s) { const d = far(q, bits[o].points[w]); if (d < least) { least = d; best = o; } }
+          up[find(b)] = find(best);
+        }
+      }
+    });
+    const size = new Map();
+    bits.forEach((bit, b) => size.set(find(b), (size.get(find(b)) || 0) + bit.n));
+    const main = [...size].sort((a, b) => b[1] - a[1])[0]?.[0];
+    for (const [r] of [...size].filter(([q]) => q !== main).slice(0, 8)) {
+      const of = bits.filter((_, b) => find(b) === r).sort((a, b) => b.n - a.n)[0], mid = of.box[0].map((v, k) => Math.round((v + of.box[1][k]) * 5) / 10);
+      out.push(`${compiled[of.i].p.name}: a piece of it near ${mid.join(', ')} (${Math.max(...of.box[1].map((v, k) => v - of.box[0][k])).toFixed(1)} mm across) touches nothing else of the figure and would come loose: move it in until it overlaps.`);
+    }
+  }
+  return out;
 }
 
 // A checked recipe → {parts: [{name, color, positions}], notes, cell}. Every part's mesh is closed. detail overrides
@@ -790,7 +829,7 @@ export function makeBuild(recipe, detail = recipe.detail) {
     notes.push(...made.notes);
     return { name: p.name, color: p.color, positions: placed(made.positions, p), normals: turned(made.normals, p) };
   });
-  notes.push(...fitNotes(build, parts.map((p) => p.positions)));
+  notes.push(...fitNotes(build, parts.map((p) => p.positions), detail !== 'preview'));
   return { parts, notes, cell };
 }
 
@@ -814,17 +853,19 @@ export function distanceOf(part, cell = 0) {
 }
 
 // How many separate pieces a closed mesh is (triangles sharing points are one piece).
-export function piecesOf(p) {
-  const id = new Map(), up = [];
+export const piecesOf = (p) => pieces(p).length;
+// Those pieces, each as its points.
+function pieces(p) {
+  const id = new Map(), at = [], up = [];
   const find = (a) => { while (up[a] !== a) { up[a] = up[up[a]]; a = up[a]; } return a; };
-  const point = (i) => { const k = p[i] + ',' + p[i + 1] + ',' + p[i + 2]; let v = id.get(k); if (v === undefined) { v = up.length; up.push(v); id.set(k, v); } return v; };
+  const point = (i) => { const k = p[i] + ',' + p[i + 1] + ',' + p[i + 2]; let v = id.get(k); if (v === undefined) { v = up.length; up.push(v); id.set(k, v); at.push([p[i], p[i + 1], p[i + 2]]); } return v; };
   for (let t = 0; t < p.length; t += 9) {
     const a = find(point(t)), b = find(point(t + 3)), c = find(point(t + 6));
     up[b] = a; up[find(c)] = a;
   }
-  let n = 0;
-  for (let v = 0; v < up.length; v++) if (up[v] === v) n++;
-  return n;
+  const out = new Map();
+  for (let v = 0; v < up.length; v++) { const r = find(v); if (!out.has(r)) out.set(r, []); out.get(r).push(at[v]); }
+  return [...out.values()];
 }
 
 // Parts that run into each other, or touch: each part's points measured against the other parts' shapes. Parts that
@@ -833,7 +874,7 @@ function fits(compiled, parts, boxes) {
   const out = [];
   const near = (a, b, m) => [0, 1, 2].every((k) => a[0][k] - m <= b[1][k] && b[0][k] - m <= a[1][k]);
   for (let i = 0; i < parts.length; i++) for (let j = i + 1; j < parts.length; j++) {
-    if (!parts[i].positions.length || !parts[j].positions.length || !near(boxes[i], boxes[j], 0.1)) continue;
+    if ((compiled[i].p.figure && compiled[i].p.figure === compiled[j].p.figure) || !parts[i].positions.length || !parts[j].positions.length || !near(boxes[i], boxes[j], 0.1)) continue;
     let least = Infinity, where = null;
     for (const [from, to] of [[j, i], [i, j]]) {
       const p = parts[from].positions, list = compiled[to].list, box = boxes[to];
@@ -855,8 +896,9 @@ function fits(compiled, parts, boxes) {
 // The surface of a distance function inside a box: marching tetrahedra on a grid of `h` (each cube cut into the same
 // six tetrahedra round its main diagonal, so neighbours share their faces' cuts and the mesh is always closed, thin
 // features included), only in blocks of the grid the surface can reach (the distances are true or less, never more,
-// so a block whose middle is further from the surface than its corners can't hold any). → {verts, tris} (indexed).
-export function surface(f, box, h) {
+// so a block whose middle is further from the surface than its corners can't hold any). A relief (fur, a deep fold) can
+// be steeper than that: where the mesh is left open, the blocks round the gap are measured whole. → {verts, tris} (indexed).
+export function surface(f, box, h, tries = 0) {
   const B = 8, m = 2;
   const o = box[0].map((v) => v - m * h);
   const n = [0, 1, 2].map((a) => Math.max(2, Math.ceil((box[1][a] - box[0][a]) / h) + 2 * m));
@@ -864,7 +906,8 @@ export function surface(f, box, h) {
   const nb = n.map((v) => Math.ceil((v - 1) / B));
   const far = 4 * h, R = (B * h * Math.sqrt(3)) / 2;
   const S = B + 1, vals = new Float64Array(S * S * S);
-  const verts = [], at = new Map(), tris = [];
+  const verts = [], at = new Map(), made = new Map(); // made: each block's triangles
+  let tris = [];
   const P = (i, j, k) => i + n[0] * (j + n[1] * k);
   // The point where the surface crosses the grid edge from corner p (grid i, j, k; value va) by step d (bits x, y, z).
   function point(i, j, k, d, va, vb) {
@@ -892,7 +935,10 @@ export function surface(f, box, h) {
     if (m > 2) for (let c = 0, q = m / 2; c < 8; c++) {
       const i = i0 + (c & 1) * q, j = j0 + ((c >> 1) & 1) * q, k = k0 + ((c >> 2) & 1) * q, v = f(o[0] + (bi * B + i + q / 2) * h, o[1] + (bj * B + j + q / 2) * h, o[2] + (bk * B + k + q / 2) * h, far), r = (q * h * Math.sqrt(3)) / 2;
       if (Math.abs(v) > 1.25 * r + 0.25 * h) { for (let z = k; z <= k + q; z++) for (let y = j; y <= j + q; y++) for (let x = i; x <= i + q; x++) { const at = x + S * (y + S * z); if (!known[at]) vals[at] = v < 0 ? -far : far; } } else fill(i, j, k, q, bi, bj, bk);
-    } else for (let k = k0; k <= k0 + m; k++) for (let j = j0; j <= j0 + m; j++) for (let i = i0; i <= i0 + m; i++) {
+    } else measure(i0, j0, k0, m, bi, bj, bk);
+  };
+  const measure = (i0, j0, k0, m, bi, bj, bk) => {
+    for (let k = k0; k <= k0 + m; k++) for (let j = j0; j <= j0 + m; j++) for (let i = i0; i <= i0 + m; i++) {
       const at = i + S * (j + S * k);
       if (known[at]) continue;
       known[at] = 1;
@@ -902,11 +948,14 @@ export function surface(f, box, h) {
       vals[at] = v;
     }
   };
-  for (let bk = 0; bk < nb[2]; bk++) for (let bj = 0; bj < nb[1]; bj++) for (let bi = 0; bi < nb[0]; bi++) {
-    if (empty[(bi >> 2) + eu * ((bj >> 2) + ev * (bk >> 2))]) continue;
-    const cx = o[0] + (bi + 0.5) * B * h, cy = o[1] + (bj + 0.5) * B * h, cz = o[2] + (bk + 0.5) * B * h;
-    if (Math.abs(f(cx, cy, cz, 2 * R + far)) > 1.25 * R + h) continue;
-    known.fill(0); fill(0, 0, 0, B, bi, bj, bk);
+  const block = (bi, bj, bk, whole) => {
+    if (!whole) {
+      if (empty[(bi >> 2) + eu * ((bj >> 2) + ev * (bk >> 2))]) return;
+      const cx = o[0] + (bi + 0.5) * B * h, cy = o[1] + (bj + 0.5) * B * h, cz = o[2] + (bk + 0.5) * B * h;
+      if (Math.abs(f(cx, cy, cz, 2 * R + far)) > 1.25 * R + h) return;
+    }
+    tris = [];
+    known.fill(0); if (whole) measure(0, 0, 0, B, bi, bj, bk); else fill(0, 0, 0, B, bi, bj, bk);
     for (let k = 0; k < B; k++) for (let j = 0; j < B; j++) for (let i = 0; i < B; i++) {
       const gi = bi * B + i, gj = bj * B + j, gk = bk * B + k;
       if (gi >= n[0] - 1 || gj >= n[1] - 1 || gk >= n[2] - 1) continue;
@@ -915,7 +964,8 @@ export function surface(f, box, h) {
       if (inside === 0 || inside === 8) continue;
       for (const tet of TETS) march(tet, gi, gj, gk);
     }
-  }
+    made.set(bi + nb[0] * (bj + nb[1] * bk), tris);
+  };
   function march(tet, gi, gj, gk) {
     const ins = [], outs = [];
     for (const c of tet) (corner[c] < 0 ? ins : outs).push(c);
@@ -942,7 +992,30 @@ export function surface(f, box, h) {
       emit(p1, p2, p3); emit(p1, p3, p4);
     }
   }
-  return { verts: Float64Array.from(verts), tris: Int32Array.from(tris) };
+  for (let bk = 0; bk < nb[2]; bk++) for (let bj = 0; bj < nb[1]; bj++) for (let bi = 0; bi < nb[0]; bi++) block(bi, bj, bk, false);
+  // Open anywhere? Every edge of a closed mesh is run once each way, so what its ends add up to for it is nothing.
+  const whole = new Set();
+  for (let round = 0; round < 24; round++) {
+    const sum = new Float64Array(verts.length / 3), mark = (v) => (Math.imul(v + 1, 0x9e3779b1) >>> 4) + 1, again = new Set(); let cut = false;
+    for (const t of made.values()) for (let i = 0; i < t.length; i += 3) for (let e = 0; e < 3; e++) { const a = t[i + e], b = t[i + ((e + 1) % 3)]; sum[a] += mark(b); sum[b] -= mark(a); }
+    for (let v = 0; v < sum.length; v++) if (sum[v]) {
+      for (let a = 0; a < 3; a++) { const g = (verts[v * 3 + a] - o[a]) / h; if (g < 0.02 || g > n[a] - 1.02) cut = true; }
+      const near = [0, 1, 2].map((a) => { const g = (verts[v * 3 + a] - o[a]) / h; return [Math.max(0, Math.floor((g - 1) / B)), Math.min(nb[a] - 1, Math.floor((g + 1) / B))]; });
+      for (let k = near[2][0]; k <= near[2][1]; k++) for (let j = near[1][0]; j <= near[1][1]; j++) for (let i = near[0][0]; i <= near[0][1]; i++) { const b = i + nb[0] * (j + nb[1] * k); if (!whole.has(b)) again.add(b); }
+    }
+    // Cut off by the box: it stands out further than its shapes said (a relief, a blend's swell). Again, in a wider one.
+    if (cut && tries < 4) return surface(f, box.map((q, e) => q.map((c) => c + (e ? 6 : -6) * h)), h, tries + 1);
+    if (!again.size) break;
+    for (const b of again) { whole.add(b); block(b % nb[0], Math.floor(b / nb[0]) % nb[1], Math.floor(b / nb[0] / nb[1]), true); }
+  }
+  let count = 0; for (const t of made.values()) count += t.length;
+  const all = new Int32Array(count); let to = 0;
+  for (const t of made.values()) { all.set(t, to); to += t.length; }
+  if (!whole.size) return { verts: Float64Array.from(verts), tris: all };
+  // (points only a first try used are left out)
+  const id = new Int32Array(verts.length / 3).fill(-1), V = [];
+  for (let i = 0; i < all.length; i++) { const v = all[i]; if (id[v] < 0) { id[v] = V.length / 3; V.push(verts[v * 3], verts[v * 3 + 1], verts[v * 3 + 2]); } all[i] = id[v]; }
+  return { verts: Float64Array.from(V), tris: all };
 }
 // Indexed triangles → plain positions.
 export function unindex({ verts, tris }) {
@@ -1424,7 +1497,7 @@ export function simplify({ verts, tris }, tol, f = null, far = 1) {
 let workerBusy = false, workerFailed = false, jobs = 0;
 const kept = new Map(); // key → {positions, notes}, the latest used last
 const KEEP = 300;
-const keyOf = (p, cell) => cell.toFixed(5) + JSON.stringify(p.shapes);
+const keyOf = (p, cell) => cell.toFixed(5) + (p.figure ? 'f' : '') + JSON.stringify(p.shapes); // (its notes go by whether it's a figure's)
 
 // prefer: a finer detail to use where it's kept already (after a move or a brush stroke, the parts not changed come
 // back at once, at the detail they were). `whole`: every part came at `prefer`.
@@ -1439,7 +1512,7 @@ export async function makeBuildAsync(recipe, detail, prefer = null) {
   const best = fine ? build.parts.map((p) => keyOf(p, cellOf(p, fine, prefer))) : [];
   best.forEach((k, i) => { if (kept.has(k)) keys[i] = k; });
   const whole = Boolean(fine) && best.every((k, i) => k === keys[i]);
-  const missing = [...new Map(build.parts.map((p, i) => [keys[i], { name: p.name, detail: p.detail, shapes: p.shapes, cell: cells[i] }]).filter(([k]) => !kept.has(k))).entries()];
+  const missing = [...new Map(build.parts.map((p, i) => [keys[i], { name: p.name, detail: p.detail, shapes: p.shapes, cell: cells[i], ...(p.figure ? { figure: p.figure } : {}) }]).filter(([k]) => !kept.has(k))).entries()];
   if (missing.length) {
     const made = await partsElsewhere(missing.map(([, p]) => p));
     missing.forEach(([k], i) => kept.set(k, made[i]));
@@ -1451,7 +1524,7 @@ export async function makeBuildAsync(recipe, detail, prefer = null) {
     return { name: p.name, color: p.color, positions: placed(m.positions, p), normals: turned(m.normals, p) };
   });
   while (kept.size > KEEP) kept.delete(kept.keys().next().value);
-  notes.push(...fitNotes(build, parts.map((p) => p.positions)));
+  notes.push(...fitNotes(build, parts.map((p) => p.positions), detail !== 'preview'));
   return { parts, notes, cell, whole };
 }
 

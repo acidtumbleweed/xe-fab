@@ -129,7 +129,7 @@ final class Assistant
     // How the assistant makes a part from shapes, in the words it reads. Keep it in step with sculpt.js.
     public const BUILD = <<<'TXT'
     A BUILD is a recipe of shapes, made into a smooth, closed mesh by xe-fab: {"format": 1, "detail": "draft"|"normal"|"fine", "parts": [{"name", "color"?: "#rrggbb", "at"?: [x, y, z], "turn"?: [rx, ry, rz], "shapes": [shape, ...]}]}. Millimetres, z up; stand each part on z = 0 (it is placed on the grid anyway) and centre it on x = y = 0. Each part is printed as its own piece. Write the complete recipe as {"build": {...}} (every part you want to keep, with all its shapes).
-    - detail: how fine the exported mesh is (the view shows a coarse first look before it). normal suits most things; fine for miniatures under 40 mm with faces, text or thin details; the grid is the biggest part's longest side (or, for many small parts, the side of a cube as big as all their boxes together) / 140, 220 or 340, so details smaller than about two cells are lost. Sizes are measured in each part's own frame, so moving or turning parts doesn't change the grid.
+    - detail: how fine the exported mesh is (the view shows a coarse first look before it). normal suits most things, library figures of any size too (they ask for the finer grid they need); fine for small text or thin details of your own; the grid is the biggest part's longest side (or, for many small parts, the side of a cube as big as all their boxes together) / 140, 220 or 340, so details smaller than about two cells are lost. Sizes are measured in each part's own frame, so moving or turning parts doesn't change the grid.
     - A part's "at" and "turn" (same meanings as a shape's) move and turn the whole part after its shapes are made: the person sets them by dragging parts in the view (the move and turn tools), and they're the cheap way to pose or arrange: xe-fab reuses the part's mesh. Keep them when you change a part's shapes, and add them up with yours when you move it.
     - A shape: {"name", "shape", sizes, "at"?: [x, y, z] (its centre, default 0, 0, 0), "turn"?: [rx, ry, rz] (degrees about x, then y, then z, counter-clockwise looking down each axis), "op"?: "add" (default) | "cut" | "intersect", "blend"?: mm, "mirror"?: "x"|"y"|"z", "repeat"?: {...}}.
     - Shapes are combined in order: add joins it to what the shapes before it in the same list made; cut takes it away from them; intersect keeps only where they overlap it. blend makes that join or cut smooth, filleted over about that many millimetres (0.5-3 for joints of a figure, 0 for crisp mechanical edges). Order matters: cuts cut only what's before them.
@@ -137,7 +137,33 @@ final class Assistant
     - sphere {"r"}; ellipsoid {"size": [rx, ry, rz]} (radii); box {"size": [x, y, z], "round"?: edge radius}; cylinder {"r", "h", "round"?} (along z, centred: from -h/2 to h/2); cone {"r1" (bottom), "r2" (top, 0 for a point), "h"} (along z, centred); capsule {"from": [x, y, z], "to": [x, y, z], "r", "r2"?} (a limb, finger, horn, tail segment, tapered from r at from to r2 at to, round ends; from/to are points in the shape's own frame, so leave "at" out or use it to move the whole limb); torus {"R" (ring), "r" (tube)} (round z); lathe {"profile": [[r, z], ...]} (a turned outline, r ≥ 0, round z: pawns, vases, bottles, columns, domes, wheels; it's closed along the axis); loft {"sections": [{"at": [x, y, z], "size": [rx, ry] or [rx, front, back]}, ...], "round"?} (ovals stacked along z, at different heights, with one smooth surface through them: rx half the width, front the depth toward -y, back toward +y, at[0] and at[1] shift each oval, flat ends with round on their rims: the best shape for realistic bodies, a torso, thigh, calf, neck, muzzle, or a bottle or fuselage; give a section wherever the outline swells or narrows); extrude {"outline": [[x, y], ...], "h", "round"?} (any flat outline, not crossing itself, made h thick along z and centred: emblems, blades of grass, wings, ears, armour plates, bases; turn it to stand it up); text {"text", "size" (letter height), "stroke"?, "depth"} (single-stroke capital letters A-Z, digits and - + . , : / ! ? ' # ( ) = _ * < > % & @, along x, reading from -y, depth along z; cut it into a base or add it on); stroke {"points": [[x, y, z], ...] (up to 256), "r"} (balls of radius r swept along the line through the points: a rope, a vine, a seam, a brow ridge, a strand of hair; the person's brush strokes are these, named "Clay N" (added, blended) and "Carve N" (cut), in the part's own frame: keep them unless asked to change them); group {"shapes": [...]} (its own list, combined first, then moved, turned, mirrored, repeated and joined as one: a whole arm with its hand, a head with its face cut in, a hip joint with its peg).
     - PARTS settings, beside it in the same block: {"build": {...}, "parts": [{"part", "hidden"?, "name"?, "color"?}]}, as for models; only for parts whose settings change.
     - BALL JOINTS (as in the kit and doll presets, named "... ball", "... neck", "... housing", "... socket", "... opening", "... slot"): the outer part carries a ball on a neck; the inner part a housing sphere (radius = ball + gap + wall) added with its body, then the socket (ball + gap) cut, an opening for the neck to swing in (smaller than the ball, so it holds) and a slot so it flexes. Gaps round the ball: 0.25 mm for nylon (MJF/SLS), 0.2 for resin (SLA), 0.35 for FDM; walls 1.2, 1.2 and 1.6 mm. The Joint test preset is a plate with a row of five sockets at gaps 0.1 mm either side of the usual (engraved in hundredths) for each joint size, S (elbows, ankles), M (shoulders, knees) and L (waist; neck and hips between), with a ball for each: when the person says which socket fitted, change the "... socket" spheres' radii to ball + that gap and the "... housing" ones to ball + gap + wall, joint by joint when the sizes want different gaps. Keep each joint's ball, socket and housing centred together when you move or resize anything, and keep every body at least 0.5-0.8 mm clear of a housing it doesn't belong to. To pose a limb, move or turn all its parts and joints together.
-    - xe-fab checks what it made and says (under "what the app changed or noticed") when a part comes out in separate pieces, or two parts overlap or touch, with where: fix those.
+    - xe-fab checks what it made and says (under "what the app changed or noticed") when a part comes out in separate pieces, or two parts overlap or touch, with where: fix those. (The parts of one library figure are meant to overlap; for them it says only what is loose.)
+    TXT;
+
+    // How the assistant uses the library, in the words it reads. The packs themselves (every asset, its settings and
+    // anchors) come from the page, written from the assets (library/index.js: libraryGuide()). The example is made by a test.
+    public const LIBRARY = <<<'TXT'
+    THE LIBRARY: ready-made pieces that xe-fab builds to the settings you give: people (bodies, heads, hair, clothes, armour, hats), props and scenery, and hardware (bolts, nuts, gears...). They are far better than what loose shapes give, so use them for every person and humanoid and for standard hardware, and use shapes for the rest and for what makes the thing its own (a badge, a horn, a tail, wings, a strange creature).
+    - An asset is one more kind of shape in a part's "shapes": {"name", "shape": "asset", "asset": "<pack>/<asset>", "set"?: {its settings, only those you change}, "on"?: "<name>/<anchor>", "of"?: "<name>", "scale"?, and at, turn, op, blend, mirror, repeat as for any shape}. The names in on and of are the names of other assets, in this part or any other.
+    - on: sits on that asset's anchor: at and turn count from there, and it takes its size from it. Plain shapes may use on too (a brooch on "Body/chest", a feather on "Head/right ear"). of: follows that asset: clothes of a body, hair, beard and headwear of a head. Change the body's height or pose and everything on it or of it follows, so never move those pieces yourself.
+    - Settings marked mixable take one choice or a mix: "almond 0.6 + hooded 0.4". Mix, and use the head's "tune" for the last touches, so each character is a person of their own. Never aim at a real person's likeness or an existing character's.
+    - One part for each colour, since a part has one colour: Skin (body and head together, the head with "blend": 0.5), Hair, one for each colour of clothes, Hat, each held thing, Base. These parts run into each other on purpose and print as one figure: never leave gaps between them, and split them no further.
+    - Who they are decides the settings: age (the body's age and the head's years), build, figure, face, how they stand, what they'd wear and carry. Choose a pose with a clear outline and turn it with lean, twist, look and tilt; a hand that holds something has the pose "grip" and the thing goes on that hand's anchor. An arm set to "hold up" holds a staff or banner upright.
+    - Sizes: "height" is from the soles to the crown, without base or hat, and it's the size of that character, not of the scale: a scale is what a grown human is. At "28 mm" or "32 mm" a human is 32 to 34, and "75 mm" is 75 to 78. Shares of that human's height for the rest: elf 1.03, orc 1.08, dwarf 0.75, halfling 0.6, gnome 0.55, goblin 0.65, ogre 1.4, giant 2 and up; a child of 5 is 0.62, 9 is 0.75, 13 is 0.88. Set "folk" as well: it gives the build that goes with it, so leave "heads" out. Miniatures: "style": "heroic" (hands and features that print and read), a 25 mm base for the small, 28-32 for a human, 50 for an ogre. Display figures: 75 to 150 mm. Library people under 60 mm are for resin.
+    - Things to put on something ("top" of a base, barrel, table, stump, column): "on": "Barrel/top". Scenery stands on "Base/top" with at [x, y, -0.4], sunk a little so it grips uneven ground. Plain shapes on an anchor keep their own mm; only library pieces take their size from it.
+    - Walking staffs, wands and torches are fine as they are in the library; the rule about weapons is below.
+    - Children and teenagers are always dressed, and so is anyone else unless it's asked to be a plain body for clothes made elsewhere (then it keeps its fitted top and shorts).
+    - Something the person has already, or will print apart, goes in a hand with "grip_holds": its thickness in mm; leave it out of the recipe.
+    - Bolts, nuts, holes and bearings are to ISO sizes: put the asset in, and its hole with the same size (the hole cuts by itself).
+    - If xe-fab says a piece touches nothing else of the figure, move it in or join it. If it says a setting isn't one it knows, take one from the list.
+    An example, a forest ranger for the table: {"format": 1, "detail": "normal", "parts": [
+    {"name": "Base", "color": "#5b5148", "shapes": [{"name": "Base", "shape": "asset", "asset": "props/base", "set": {"size": 28, "ground": "grass"}}]},
+    {"name": "Skin", "color": "#d9a883", "shapes": [{"name": "Body", "shape": "asset", "asset": "people/body", "on": "Base/top", "set": {"height": 33, "figure": "feminine", "build": "athletic", "style": "heroic", "pose": "walk", "right_arm": "hold up", "right_hand": "grip", "twist": 12, "look": -25}}, {"name": "Head", "shape": "asset", "asset": "people/head", "on": "Body/neck", "blend": 0.5, "set": {"figure": "feminine", "years": 34, "face": "heart 0.6 + long 0.4", "eyes": "almond 0.7 + upturned 0.3", "ears": "elf", "cheeks": "high", "expression": "determined 0.6 + neutral 0.4", "tune": {"nose length": 0.3, "chin width": -0.3}}}]},
+    {"name": "Hair", "color": "#7a4526", "shapes": [{"name": "Hair", "shape": "asset", "asset": "people/hair", "of": "Head", "set": {"style": "braid"}}]},
+    {"name": "Tunic", "color": "#4f6b3a", "shapes": [{"name": "Tunic", "shape": "asset", "asset": "people/clothes", "of": "Body", "set": {"wear": ["tunic"]}}]},
+    {"name": "Leather", "color": "#6b4428", "shapes": [{"name": "Leather", "shape": "asset", "asset": "people/clothes", "of": "Body", "set": {"wear": ["trousers", "tall boots", "belt", "cuffs", "strap"]}}, {"name": "Satchel", "shape": "asset", "asset": "props/satchel", "on": "Body/hips"}]},
+    {"name": "Cloak", "color": "#33483a", "shapes": [{"name": "Cloak", "shape": "asset", "asset": "people/clothes", "of": "Body", "set": {"wear": ["cloak"]}}]},
+    {"name": "Staff", "color": "#7d5c3a", "shapes": [{"name": "Staff", "shape": "asset", "asset": "props/staff", "on": "Body/right hand", "set": {"style": "crook"}}]}]}
     TXT;
 
     private const MAKING_BUILD = <<<'TXT'
@@ -156,11 +182,12 @@ final class Assistant
     How you work:
     - When you make or change it, say in two to five plain sentences what you made and why it works, and anything the person should check (a size you assumed, a part that needs supports), then end with exactly one ```json block {"build": {...}} (the complete recipe; "parts" settings beside it only if they change). Keep everything the person didn't ask to change. Write no json block when you only answer a question or ask one.
     - The message gives the recipe now, what xe-fab changed in it or noticed when making it (fix those), each part's size and volume as made, and what the person said. With it come pictures xe-fab made of it now: views from six sides and sections through it with millimetre rulers. The person's own pictures may show a sketch, a style or a thing it has to fit.
-    - Build it up like a sculptor: big masses first (body, head, base) as capsules, ellipsoids and spheres, blended 1-3 mm so they flow; then secondary forms (limbs as tapered capsules, hands, feet, hair, clothes as blended ellipsoids or extrudes); then details (eyes, belts, buttons, rivets) small and few, sized above the printer's least detail. Mirror what's symmetric. Group the pieces of one limb or one feature so they move and turn together. Cut sockets, magnet holes and engraving last.
-    - A realistic body: lofts for the torso and limbs, ellipsoids blended on for muscles and cheeks, then the features. A small part with fine features (a head, a hand) can have its own "detail": "fine" beside its name, so the rest stays quick.
+    - For people and anything shaped like one, start from the library (below), and choose every setting for this character; add shapes of your own where it needs something the library hasn't.
+    - Anything else, build up like a sculptor: big masses first (body, head, base) as capsules, ellipsoids and spheres, blended 1-3 mm so they flow; then secondary forms (limbs as tapered capsules, hands, feet, hair, clothes as blended ellipsoids or extrudes); then details (eyes, belts, buttons, rivets) small and few, sized above the printer's least detail. Mirror what's symmetric. Group the pieces of one limb or one feature so they move and turn together. Cut sockets, magnet holes and engraving last.
+    - A body the library can't make (an animal, a creature, a robot): lofts for the torso and limbs, ellipsoids blended on for muscles and cheeks, then the features. A small part with fine features (a head, a hand) can have its own "detail": "fine" beside its name, so the rest stays quick.
     - Use a lathe for anything turned (pawns, rooks, bottles, columns, vases), extrudes for flat outlines (emblems, wings, leaves, blades of grass, armour plates), and the text shape for names and numbers.
     - Make it an original: don't copy a character, a mech, a mini or a toy from a film, game or company, even in a different pose or colour; when asked for one, offer an original in the same spirit (its genre, mood and what people like about it) and say so.
-    - If something can't be made with shapes (fabric, fur strands, very fine filigree, moving mechanisms, an exact copy of a scanned object), say so plainly and make the closest version that prints well.
+    - If something can't be made with shapes or the library (very fine filigree, moving mechanisms, an exact copy of a scanned object), say so plainly and make the closest version that prints well.
     - Plain text: short paragraphs; a short list with "- " only when it really helps. No headings.
     TXT;
 
@@ -233,7 +260,7 @@ final class Assistant
             $mine = Chats::Add($id, ['role' => 'user', 'text' => $asked] + ($names ? ['images' => $names] : []) + ($mode === 'ideas' ? ['ideas' => true] : []) + ($mode === 'look' ? ['auto' => true] : []));
         }
 
-        $system = self::System($kind) . ($mode === 'ideas' ? self::SYSTEM_IDEAS : '');
+        $system = self::System($kind, (string)($ctx['library'] ?? '')) . ($mode === 'ideas' ? self::SYSTEM_IDEAS : '');
         $turns = self::Turns($id, self::Context($project, $ctx), $views);
         try
         {
@@ -285,7 +312,7 @@ final class Assistant
         try
         {
             $r = $agent->Ask('review', $turns, [
-                'system' => self::System($kind) . ['case' => self::SYSTEM_REVIEW, 'build' => self::SYSTEM_REVIEW_BUILD, 'model' => self::SYSTEM_REVIEW_MODEL][$kind],
+                'system' => self::System($kind, (string)($ctx['library'] ?? '')) . ['case' => self::SYSTEM_REVIEW, 'build' => self::SYSTEM_REVIEW_BUILD, 'model' => self::SYSTEM_REVIEW_MODEL][$kind],
                 'cache' => true,
                 'max_tokens' => self::ROOM,
                 'summary' => 'Check ' . ['case' => 'the design', 'build' => 'the part', 'model' => 'the edits'][$kind] . ' it made for "' . $project['name'] . '" against renders.',
@@ -304,11 +331,13 @@ final class Assistant
     }
 
     // The system prompt for a kind of project (without the mode's own ending).
-    private static function System(string $kind): string
+    // $library: a build's packs, as the page writes them.
+    private static function System(string $kind, string $library = ''): string
     {
+        $library = $library === '' ? '' : self::LIBRARY . PHP_EOL . PHP_EOL . substr($library, 0, 60000) . PHP_EOL . PHP_EOL;
         return match ($kind) {
             'case' => self::SYSTEM_DESIGN . self::FORMAT . PHP_EOL . PHP_EOL . self::MAKING . PHP_EOL . PHP_EOL . self::WEAPONS,
-            'build' => self::SYSTEM_BUILD . PHP_EOL . PHP_EOL . self::BUILD . PHP_EOL . PHP_EOL . self::MAKING_BUILD . PHP_EOL . PHP_EOL . self::WEAPONS,
+            'build' => self::SYSTEM_BUILD . PHP_EOL . PHP_EOL . self::BUILD . PHP_EOL . PHP_EOL . $library . self::MAKING_BUILD . PHP_EOL . PHP_EOL . self::WEAPONS,
             default => self::SYSTEM_MODEL . PHP_EOL . PHP_EOL . self::EDITS . PHP_EOL . PHP_EOL . self::MAKING . PHP_EOL . PHP_EOL . self::WEAPONS,
         };
     }

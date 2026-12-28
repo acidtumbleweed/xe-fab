@@ -1,7 +1,7 @@
 // People: bodies in any pose, clothes that follow them, heads whose features are chosen, sized and mixed, hair and
 // hands. All original forms, smooth and plain (no anatomical detail); children and teenagers always come dressed.
 
-import { AGES, ARMS, BUILDS, CLOTHES, FIGURES, HANDS, POSES, STYLES, bodyShapes, clothesShapes, footShapes, handShapes } from './body.js';
+import { FOLK, AGES, ARMS, BUILDS, CLOTHES, FIGURES, HANDS, POSES, STYLES, bodyShapes, clothesShapes, footShapes, handShapes } from './body.js';
 import { HEADWEAR, coverOf, headwearShapes } from './headwear.js';
 import { BEARDS, HAIR, beardShapes, hairShapes } from './hair.js';
 import { CHEEKS, EARS, EYES, FACES, JAWS, MOODS, MOUTHS, NOSES, ORIGINS, TUNES, faceAt, headOf } from './face.js';
@@ -36,10 +36,11 @@ const bodySettings = {
   height: { about: 'from the soles to the crown of the head, standing', number: [15, 400], default: 100, unit: 'mm' },
   figure: { about: '', choice: FIGURES, default: 'neutral', mix: true },
   build: { about: '', choice: BUILDS, default: 'average', mix: true },
-  age: { about: 'proportions (child: about seven)', choice: pick(AGES), default: 'adult' },
+  folk: { about: 'whose body: its proportions (height stays what you give). The head has its own ears, nose and jaw to go with it', choice: FOLK, default: 'human', mix: true },
+  age: { about: 'proportions (child: about seven; a mix of the two isn\'t there: for nine to eleven use child with heads 6.2)', choice: pick(AGES), default: 'adult' },
   style: { about: 'heroic: bigger head and hands, thicker limbs, for tabletop miniatures; cute: a big head on a small body', choice: pick(STYLES), default: 'realistic' },
-  pose: { about: '', choice: pick(POSES), default: 'stand' },
-  left_arm: { about: 'instead of the pose\'s', choice: pick(ARMS), default: null }, right_arm: { about: '', choice: pick(ARMS), default: null },
+  pose: { about: 'stand: straight, arms down; relaxed: weight on one leg, its right hand on its hip; heroic: feet apart, fists on hips; walk: its left foot ahead; guard, duel: side on, ready; cast: both arms out ahead; think: one hand at the chin; play: a lute across the belly (put props/lute on its left hand); sit: on something 0.3 of its height high, which you add; A, T: for dolls', choice: pick(POSES), default: 'stand' },
+  left_arm: { about: 'instead of the pose\'s. hold up: the forearm level ahead, what it grips stands upright (a staff, torch, banner); bent: the same at the waist, the wrist straight (a mug, book, bottle); low: ahead of the hip, half down (a lantern, a bucket); forward: straight out ahead; side: straight out sideways; raised: straight up; reach: up and ahead; guard: a hand before the chest; ready: the forearm up ahead; swing back: up behind the shoulder; behind: a hand at the back; crossed: across the chest; lap: for sitting; pump: running', choice: pick(ARMS), default: null }, right_arm: { about: '', choice: pick(ARMS), default: null },
   left_hand: { about: HAND_ABOUT, choice: pick(HANDS), default: null }, right_hand: { about: '', choice: pick(HANDS), default: null },
   grip_holds: { about: 'how thick the thing is that goes in a "grip" hand, when it is printed apart or comes from elsewhere (0.3 mm is added to fit); left out for something made here in one piece', number: [0.5, 60], default: null, unit: 'mm' }, grip_ajar: { about: 'the grip hand open at the side, to lay something in that can\'t be slid through, with a drop of glue', flag: true, default: false },
   lean: { about: 'the back bent ahead (- back)', number: [-30, 60], default: 0, unit: 'degrees' }, sway: { about: 'to its left', number: [-30, 30], default: 0, unit: 'degrees' }, twist: { about: 'the chest turned to its left', number: [-50, 50], default: 0, unit: 'degrees' },
@@ -51,11 +52,11 @@ const bodySettings = {
 };
 
 export const people = {
-  id: 'people', name: 'People', about: 'Characters for figures, miniatures and dolls. A person = people/body, people/head with "on": "<body>/neck", hair with "of" the head, clothes with "of" the body, all in one part (one colour) or one part per colour.',
+  id: 'people', one: true, name: 'People', about: 'Characters for figures, miniatures and dolls. A person = people/body, people/head with "on": "<body>/neck", hair with "of" the head, clothes with "of" the body, all in one part (one colour) or one part per colour.',
   assets: [
     {
       id: 'body', name: 'Body', group: 'Bodies', joins: true, about: 'a whole body without its head, standing on z = 0 facing -y (its left is +x), posed so its feet stand on the ground.',
-      anchors: ['neck (the head goes here)', 'left hand', 'right hand (what a hand holds: +z = out past the thumb)', 'left wrist', 'right wrist', 'left shoulder', 'right shoulder', 'waist', 'hips', 'chest', 'back', 'left foot', 'right foot', 'ground'],
+      anchors: ['neck (the head goes here)', 'left hand', 'right hand (what a hand holds: +z = out past the thumb, -y = away from the palm)', 'left wrist', 'right wrist', 'left shoulder', 'right shoulder', 'waist', 'hips (these three at the middle of the body: go out by the size below to reach its surface)', 'chest', 'back (on the skin: put a brooch 2 % of the height further out to be over a shirt, 4 % over a robe or armour)', 'left foot', 'right foot', 'ground'],
       settings: bodySettings, make: (p) => bodyShapes(p),
     },
     {
@@ -89,7 +90,7 @@ export const people = {
       make: (p, ctx) => { const h = headBelow(ctx); return h ? { shapes: headwearShapes(h.set, p.style, h.size, { room: p.room, seed: p.seed, folds: p.folds }) } : { shapes: [], notes: ['headwear goes "of" a people/head.'] }; },
     },
     {
-      id: 'clothes', name: 'Clothes', group: 'Clothes', joins: true, of: 'body', about: 'clothes made on a body in its pose: a layer a little outside its skin.',
+      id: 'clothes', name: 'Clothes', group: 'Clothes', joins: true, of: 'body', about: 'clothes made on a body in its pose: a layer a little outside its skin. They lie over each other in the right order by themselves, also when they are in several parts for their colours: shirt, trousers, tunic or robe, vest, armour, belt and boots, apron or tabard, cloak. t-shirt: short sleeves; tunic: to mid thigh; dress: to the knee, short sleeves; robe: to the ground; cloak: long, open in front; cape: to the thigh; mantle: over the shoulders only; hood: lying on the back (up: headwear); sash: round the waist; apron: with a bib; tabard: a panel before and behind; strap: across the chest from one shoulder; pouch: comes with a belt.',
       settings: { wear: { about: 'any that go together', list: CLOTHES, default: ['tunic', 'belt', 'boots'] }, thick: { about: 'how far they stand off the skin; set by the height', number: [0.2, 6], default: null, unit: 'mm' }, folds: { about: 'how deep the cloth folds: 0 smooth, 1 natural', number: [0, 2], default: 1 }, fabric: { about: 'woven: threads you can see, for figures of 100 mm and up (slower to make)', choice: ['plain', 'woven'], default: 'plain' }, texture: { about: 'leather grain and threads: 0 none', number: [0, 2], default: 1 }, seed: { about: 'other folds of the same clothes', number: [1, 99], default: 1 } },
       make: (p, ctx) => ({ shapes: ctx.of?.asset === 'people/body' ? clothesShapes(ctx.of.set, p.wear, null, p.thick, { folds: p.folds, texture: p.texture, woven: p.fabric === 'woven', worn: [...p.wear, ...ctx.of.others.flatMap((q) => q.wear || [])], seed: Math.round(p.seed) }) : [], notes: ctx.of?.asset === 'people/body' ? [] : ['clothes go "of" a people/body.'] }),
     },

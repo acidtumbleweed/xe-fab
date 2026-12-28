@@ -33,12 +33,26 @@ photorealistic in form.
 
 ## Next
 
-1. Give the assistant the library (`libraryGuide()` in its context, `src/Assistant.php`), then try an elf for a tabletop game.
+1. More pieces. Asked for by the trial below and not there yet: amulet, brooch, bracers, a robe with wide sleeves, a short
+   jacket, a waist apron, a key ring, a rolled map, animal companions, a counter, a hanging sign, greying hair, tusks.
+   The assistant's words were made clearer after that trial; try it again, and with xe-agent itself.
 2. A Library browser in the app: packs, pictures, settings, Add. Then a person's own pieces and packs, as plain data.
 3. Skin tones by name; long hair opens at the sides of the back; hairlines a little toothed.
 4. Speed: a head or plate armour still takes about 15 s at normal detail (it was 20 to 40). Hair is next.
 5. Fingers are 0.5 to 0.8 mm thick on a 32 mm figure: fine for resin, thin for other ways to print.
-6. README and CLAUDE.md.
+6. README.
+
+## The assistant and the library
+
+- main.js sends `libraryGuide()` with every chat and review of a build; `Assistant::System('build', guide)` puts
+  `Assistant::LIBRARY` (how to use it, sizes, an example) and the guide in the prompt, `WEAPONS` last and whole. A test
+  makes the example as it is written there: change both together. What an asset says of itself is all the assistant
+  knows, so write `about` for someone who can't see it.
+- Tried by giving a fresh agent nothing but that prompt: an elf mage, a dwarf innkeeper and a girl with a lantern came
+  out whole at the first go. Its complaints became the size table, the anchors' and poses' descriptions and `folk`.
+- A pack with `one: true` makes figures: parts linked by `on` or `of` print as one, so overlaps aren't faults there, and
+  only a piece that touches nothing else is (`loose()`). Not so for a hand with `grip_holds` and what it holds.
+- `folk` (body.js `FOLK`) is whose build a body has: elf, dwarf, halfling, gnome, goblin, orc, ogre, giant. Mixable.
 
 ## Checked in the app and at real sizes
 
@@ -58,6 +72,10 @@ photorealistic in form.
 - Garments in different parts know each other (`worn`): a belt goes over whatever is under it.
 - `headwear.js`: hats, hoods, helmets, crowns, glasses, fitted to a head. `props.js`: things to hold and carry, bases,
   scenery. Held things are made in life size and scaled by the hand.
+- `surface()` closes its own mesh: where a steep relief left a gap it measures the blocks round it whole, and where a
+  piece stands out of its box it starts again in a wider one. Check new pieces with `openEdgesIn` at normal detail.
+- Open mouths are hollowed out behind the lower lip (face.js `hole`); a shut mouth is filled.
+- Hair with two ties (`pair`), or only its upper half tied (`half`). Wings and tails are in `props.js`, on "back" and "hips".
 - Hair asks what hat is over it (`coverOf`) and stays inside; a crown is as tall as the head under it needs.
 - `hold up` turns the wrist until what's held is upright; the hand's anchor then has `ground`, and a staff reaches it.
 - Cloaks and capes: a yoke grown on the shoulders, and a hanging part that clears the back and the skirt under it. Skirts

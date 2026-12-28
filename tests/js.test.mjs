@@ -12,7 +12,7 @@ import { build, lidForPrinting } from '../public/js/enclosure.js';
 import { indexMesh, meshBounds, meshVolume, readStl, write3mf, writeStl, crc32, zip } from '../public/js/files.js';
 import { readModel, splitBodies } from '../public/js/import.js';
 import { cellFor, distanceOf, makeBuild, makeBuildAsync, movedPart, normalizeBuild, piecesOf, placing, simplify, strokeShape, surface } from '../public/js/sculpt.js';
-import { assets, assetOf, checkSettings, fullSettings } from '../public/js/library/index.js';
+import { assets, assetOf, checkSettings, fullSettings, libraryGuide } from '../public/js/library/index.js';
 import { ARMS, CLOTHES, HANDS, POSES } from '../public/js/library/body.js';
 import { HEADWEAR } from '../public/js/library/headwear.js';
 import { makePart, readyFor, resolveBuild } from '../public/js/sculpt.js';
@@ -813,6 +813,42 @@ test('library: a cloak is one piece and reaches the shoulders, however far they 
 test('shapes: overlapping ones are as deep as the deepest, so what is cut from them is cut clean', () => {
   const box = (at, size) => ({ name: 'b', shape: 'box', size, at, round: 0 }), f = distanceOf({ name: 'p', shapes: [{ name: 'g', shape: 'group', shapes: [box([4.9, 0, 0], [10, 10, 10]), box([0, 0, 0], [30, 30, 30])] }] });
   assert.ok(Math.abs(f(0, 0, 0) + 15) < 0.01, String(f(0, 0, 0)));
+});
+test('library: a figure in several parts is one thing; only what floats loose is said', async () => {
+  const of = (list, piece) => list.filter((n) => n.startsWith(piece));
+  const notes = async (off, more = {}) => { const { build } = normalizeBuild({ detail: 'draft', parts: [{ name: 'Skin', shapes: [body({ height: 32, ...more })] }, { name: 'Shirt', shapes: [asset('Shirt', 'people/clothes', { of: 'Body', set: { wear: ['shirt', 'trousers'] } })] }, { name: 'Badge', shapes: [{ name: 'Badge', shape: 'sphere', r: 1, on: 'Body/chest', at: [0, off, 0] }] }, { name: 'Mug', shapes: [asset('Mug', 'props/mug', { on: 'Body/left hand' })] }] }); return makeBuild(build, 'draft').notes; };
+  const near = await notes(0), away = await notes(-20);
+  assert.deepEqual([...of(near, 'Badge'), ...of(near, 'Shirt'), ...of(near, 'Skin')], []);
+  assert.match(of(away, 'Badge').join(), /touches nothing else/);
+  // A hand sized for something made apart: the two need their gap again.
+  assert.match((await notes(0, { left_hand: 'grip', grip_holds: 3 })).join(), /Skin and Mug (overlap|touch)/);
+});
+test('library: a small cloak has nothing under the ground', async () => {
+  for (const wear of ['cloak', 'cape']) { const { build } = await resolved([{ name: 'A', shapes: [body({ height: 32 })] }, { name: 'C', shapes: [asset('C', 'people/clothes', { of: 'Body', set: { wear: [wear] } })] }]), p = makePart(build.parts[1], 0.45).positions; let low = 99; for (let i = 2; i < p.length; i += 3) low = Math.min(low, p[i]); assert.ok(low > -0.1, `${wear}: ${low.toFixed(1)}`); }
+});
+test('assistant: the figure in its instructions is made as written', async () => {
+  const words = readFileSync(new URL('../src/Assistant.php', import.meta.url), 'utf8'), from = words.indexOf('An example, a forest ranger'), raw = JSON.parse(words.slice(words.indexOf('{', from), words.indexOf('TXT;', from)));
+  await readyFor(raw);
+  const { build, problems } = normalizeBuild(raw), { build: plain, notes } = resolveBuild(build);
+  assert.deepEqual([...problems, ...notes], []);
+  assert.deepEqual(plain.parts.map((p) => p.figure), raw.parts.map(() => plain.parts[0].figure));
+  assert.ok(plain.parts[0].figure && libraryGuide().length < 60000);
+});
+test('library: steep reliefs (fur, folds) leave no hole, nor does one that stands out of its box', async () => {
+  const { build } = await resolved([{ name: 'A', shapes: [body({ height: 60 })] }, { name: 'Fur', shapes: [asset('F', 'people/clothes', { of: 'Body', set: { wear: ['fur collar'] } })] }, { name: 'Sack', shapes: [asset('S', 'props/sack', { set: { height: 20 } })] }, { name: 'Tray', shapes: [asset('T', 'props/tray', { set: { hand: 14 } })] }]);
+  for (const p of build.parts.slice(1)) assert.equal(openEdgesIn(makePart(p, 0.4).positions), 0, p.name);
+});
+test('library: folk have builds of their own; a lute lies across its player', async () => {
+  const at = async (set) => (await resolved([{ name: 'A', shapes: [body(set)] }, { name: 'N', shapes: ['neck', 'hips', 'left hand', 'right hand'].map((n) => ({ name: n, shape: 'sphere', r: 0.5, on: `Body/${n}` })) }])).build.parts[1].shapes.map((n) => (n.m ? [n.m[3], n.m[7], n.m[11]] : n.at));
+  const man = await at({}), dwarf = await at({ folk: 'dwarf' }), elf = await at({ folk: 'elf' });
+  assert.ok(dwarf[1][2] < man[1][2] * 0.85 && dwarf[0][2] < man[0][2] && elf[1][2] > man[1][2], 'hips and chin');
+  const [, hips, left, right] = await at({ pose: 'play' });
+  assert.ok(left[0] > 2 && left[1] < hips[1] - 5 && Math.abs(right[0]) < 6 && right[1] < hips[1] - 5, 'both hands before the belly');
+});
+test('library: an open mouth is hollow, a shut one is not', async () => {
+  await readyFor({ parts: [{ shapes: [head] }] });
+  const deep = async (expression) => { const { build } = await resolved([{ name: 'H', shapes: [asset('Head', 'people/head', { set: { size: 1, expression } })] }]), f = distanceOf(build.parts[0]); let hit = -9; for (let z = 0.08; z < 0.27; z += 0.005) { let y = -0.7; while (y < 0 && f(0, y, z) > 0) y += 0.004; hit = Math.max(hit, y); } return hit; };
+  assert.ok((await deep('surprised')) > (await deep('neutral')) + 0.08);
 });
 test('library: no weapon is a piece of its own', () => {
   // (not the head's: a mouth may be a cupid's bow)

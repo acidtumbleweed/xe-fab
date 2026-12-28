@@ -183,10 +183,22 @@ function surfaceOf(set, fine) {
     // Behind shut lips it's solid: the hollow there would only be a crease that prints badly.
     const fill = [];
     if (shut) { const N = 8; let last = null; for (let i = 0; i <= N; i++) { const u = i / N, x = lerp(corners[1][0], corners[0][0], u) * 0.96, z = lerp(corners[1][2], corners[0][2], u); let y = -1.2; for (let k = 0; k < 60; k++) { const d = head.f(x, y, z, Infinity); if (d < 0.001) break; y += max(0.001, d * 0.9); } const now = [x, y + 0.036, z, 0.026 - 0.008 * abs(2 * u - 1)]; if (last) fill.push([last, now]); last = now; } }
+    // Open lips: the lower one's lining comes up behind it like a tongue; hollowed out, so there's a mouth to see into.
+    const hole = shut ? null : (() => {
+      const zm = (corners[0][2] + corners[1][2]) / 2, wide = abs(corners[0][0] - corners[1][0]) / 2, front = (z) => { let y = -1.2; for (let k = 0; k < 60; k++) { const d = head.f(0, y, z, Infinity); if (d < 0.001) break; y += max(0.001, d * 0.9); } return y; };
+      const col = [...Array(61)].map((_, i) => { const z = zm - 0.16 + i * 0.005; return [z, front(z)]; });
+      // The gap: where going up the front comes forward at once, to the upper lip. The lower lip: the front-most under it.
+      let gap = -1, step = 0.012; for (let i = 14; i < 60; i++) { const s = col[i][1] - col[i + 1][1]; if (s > step) { step = s; gap = i; } }
+      if (gap < 0) return null;
+      let lip = gap; for (let i = gap - 1; i > 0 && col[gap][0] - col[i][0] < 0.19 && col[i][1] < col[lip][1] + 0.012; i--) if (col[i][1] < col[lip][1]) lip = i;
+      const low = col[lip][0] + 0.008, high = col[gap][0] + 0.012, h = (high - low) / 2;
+      return h < 0.008 ? null : { c: [0, col[lip][1] + 0.125, (low + high) / 2], r: [wide * 0.62, 0.105, h] };
+    })();
     const filled = (x, y, z, d) => { for (const [a, b] of fill) { const ex = b[0] - a[0], ey = b[1] - a[1], ez = b[2] - a[2], px = x - a[0], py = y - a[1], pz = z - a[2], t = clamp((px * ex + py * ey + pz * ez) / (ex * ex + ey * ey + ez * ez), 0, 1); d = min(d, sqrt((px - t * ex) ** 2 + (py - t * ey) ** 2 + (pz - t * ez) ** 2) - lerp(a[3], b[3], t)); } return d; };
     // The eyeballs, their irises carved: a groove round each, and the pupil sunk.
     const f = (x, y, z, need) => {
       let d = head.f(x, y, z, need); if (fill.length) d = filled(x, y, z, d);
+      if (hole) { const { c, r } = hole, X = (x - c[0]) / r[0], Y = (y - c[1]) / r[1], Z = (z - c[2]) / r[2], l = sqrt(X * X + Y * Y + Z * Z), g = sqrt((X / r[0]) ** 2 + (Y / r[1]) ** 2 + (Z / r[2]) ** 2); d = max(d, l < 1e-4 ? r[2] : (l * (1 - l)) / g); }
       for (const { c, r } of eyes) {
         const X = x - c[0], Y = y - c[1], Z = z - c[2], l = sqrt(X * X + Y * Y + Z * Z);
         if (l - r >= d) continue;

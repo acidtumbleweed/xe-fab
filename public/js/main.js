@@ -21,6 +21,7 @@ import { loadImage, sectionTile, sheet } from './pictures.js';
 import { STATUSES, orderForm } from './order-form.js';
 import { recipePanel } from './recipe-panel.js';
 import { PRESETS, PROCESSES, presetBuild, presetNotes, usualGap } from './presets.js';
+import { libraryGuide } from './library/index.js';
 import { makeBuildAsync, movedPart, normalizeBuild, strokeShape } from './sculpt.js';
 import { tools, typing } from './tools.js';
 import { navigator } from './navigator.js';
@@ -211,6 +212,7 @@ function mirrorX(i) {
 function buildFacts() {
   return {
     design: current.design,
+    library: libraryGuide(),
     problems: buildNotes,
     parts: model ? model.parts.map((p, i) => {
       const b = boundsOf(p.raw);
@@ -305,6 +307,7 @@ function place(part) {
 
 // Pictures of a model for the assistant: views from six sides, and sections through the middle with rulers.
 async function modelViews() {
+  if (current?.kind === 'build') await buildReady; // the finished mesh, not the first look
   if (!model) return [];
   const saved = { ...viewer.camera, target: [...viewer.camera.target] }, wasSpread = spread;
   if (spread) { spread = false; drawModel(); }

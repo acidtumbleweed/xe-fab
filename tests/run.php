@@ -270,6 +270,12 @@ test('a build keeps its recipe as its design; the assistant reads and writes it'
     $system = (new ReflectionMethod(XeFab\Assistant::class, 'System'))->invoke(null, 'build');
     foreach (['A BUILD is a recipe of shapes', 'ball joint', 'Weapons:', 'clearly miniature', 'never a separate part'] as $want)
         same(true, str_contains($system, $want), $want);
+    // With the page's library: how to use it, the packs, and still the whole weapons rule, last.
+    $rule = (new ReflectionClassConstant(XeFab\Assistant::class, 'WEAPONS'))->getValue();
+    $with = (new ReflectionMethod(XeFab\Assistant::class, 'System'))->invoke(null, 'build', 'PACK people (People): ...');
+    foreach (['THE LIBRARY:', 'PACK people (People)', 'grip_holds'] as $want)
+        same([true, false], [str_contains($with, $want), str_contains($system, $want)], $want);
+    same(true, str_ends_with($with, $rule));
     foreach (['case', 'model'] as $kind)
         same(true, str_contains((new ReflectionMethod(XeFab\Assistant::class, 'System'))->invoke(null, $kind), 'Weapons:'), $kind);
 });

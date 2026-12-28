@@ -10,11 +10,11 @@ const chance = (seed) => { let s = seed * 7919 + 13; return () => { s = (s * 168
 
 // length (from the root, in heads), volume (how far off the scalp), comb: down (from the parting), back, forward, up, tie
 // (to a place at the back), line: how the hairline sits (+ higher), wave and curl, spread of the ends, count.
-const H = (o) => ({ length: 0.5, volume: 0.03, down: 1, back: 0, forward: 0, up: 0, tie: 0, tieZ: 0.7, tail: 0, braid: 0, bun: 0, wave: 0, curl: 0, r: 0.021, line: 0, strip: 0, fringe: 0, clump: 0.7, ...o });
+const H = (o) => ({ length: 0.5, volume: 0.03, down: 1, back: 0, forward: 0, up: 0, tie: 0, tieZ: 0.7, pair: 0, half: 0, tail: 0, braid: 0, bun: 0, wave: 0, curl: 0, r: 0.021, line: 0, strip: 0, fringe: 0, clump: 0.7, ...o });
 export const HAIR = {
   cropped: H({ length: 0.12, volume: 0.006, r: 0.018 }), short: H({ length: 0.26, volume: 0.02, back: 0.2, fringe: 0.4 }), 'swept back': H({ length: 0.42, volume: 0.03, back: 1, down: 0.25 }), tousled: H({ length: 0.24, volume: 0.045, wave: 0.6, up: 0.35, forward: 0.3, fringe: 0.6 }), spiky: H({ length: 0.24, volume: 0.02, up: 1.5, down: 0.3, r: 0.03, clump: 0.95 }),
   bob: H({ length: 0.78, volume: 0.045, fringe: 0.8 }), shoulder: H({ length: 1.05, volume: 0.04, back: 0.25, wave: 0.2 }), long: H({ length: 1.75, volume: 0.045, back: 0.45, wave: 0.25 }), wavy: H({ length: 1.45, volume: 0.06, back: 0.35, wave: 1 }), curly: H({ length: 0.6, volume: 0.1, curl: 1, r: 0.03 }), afro: H({ length: 0.2, volume: 0.1, curl: 0.5, up: 2, down: 0, r: 0.045 }),
-  ponytail: H({ tie: 1, tieZ: 0.74, tail: 0.95, volume: 0.012 }), bun: H({ tie: 1, tieZ: 0.72, bun: 0.15, volume: 0.012 }), topknot: H({ tie: 1, tieZ: 1.02, bun: 0.1, volume: 0.012 }), braid: H({ tie: 1, tieZ: 0.42, braid: 1.15, volume: 0.02 }), mohawk: H({ length: 0.3, volume: 0.02, up: 2.2, down: 0, strip: 0.07, r: 0.026 }), balding: H({ length: 0.2, volume: 0.012, back: 0.4, line: 0.55 }),
+  ponytail: H({ tie: 1, tieZ: 0.74, tail: 0.95, volume: 0.012 }), bun: H({ tie: 1, tieZ: 0.72, bun: 0.15, volume: 0.012 }), topknot: H({ tie: 1, tieZ: 1.02, bun: 0.1, volume: 0.012 }), braid: H({ tie: 1, tieZ: 0.42, braid: 1.15, volume: 0.02 }), pigtails: H({ tie: 1, pair: 1, tieZ: 0.66, tail: 0.6, volume: 0.012 }), 'two braids': H({ tie: 1, pair: 1, tieZ: 0.3, braid: 0.95, volume: 0.02 }), 'half up': H({ tie: 1, half: 1, tieZ: 0.68, tail: 0.5, length: 1.35, volume: 0.035, back: 0.6, wave: 0.2 }), mohawk: H({ length: 0.3, volume: 0.02, up: 2.2, down: 0, strip: 0.07, r: 0.026 }), balding: H({ length: 0.2, volume: 0.012, back: 0.4, line: 0.55 }),
 };
 export const BEARDS = {
   stubble: { chin: 0.02, cheek: 0.02, lip: 0.02, r: 0.012, braid: 0 }, short: { chin: 0.09, cheek: 0.07, lip: 0.07, r: 0.016, braid: 0 }, full: { chin: 0.24, cheek: 0.13, lip: 0.12, r: 0.019, braid: 0 }, long: { chin: 0.62, cheek: 0.3, lip: 0.16, r: 0.021, braid: 0 }, goatee: { chin: 0.18, cheek: 0, lip: 0.1, r: 0.018, braid: 0 }, moustache: { chin: 0, cheek: 0, lip: 0.15, r: 0.019, braid: 0 }, braided: { chin: 0.5, cheek: 0.16, lip: 0.15, r: 0.02, braid: 1 },
@@ -65,7 +65,7 @@ export function hairShapes(set, style, s, { seed = 1, parting = 0.3, thin = 0.3,
   // Under a hat, pressed to the head: no part of a lock further off it than there is room.
   const pressed = (p, r) => { if (!cover) return p; for (let i = 0; i < 3 && cover.under(p); i++) { const d = D(p[0], p[1], p[2]), most = max(r * 0.4, cover.room - r - 0.012); if (d <= most) break; p = add(p, slope(D, p), most - d); } return cover.under(p) ? cover.inside(p, r) : p; };
   const least = min(thin, 0.05 * s), r0 = max(h.r, least / s), n = Math.round(clamp(1150 * (0.021 / r0) ** 1.6, 110, 1300)), blend = r0 * 0.3, locks = [];
-  const tie = h.tie > 0.5 ? (() => { const d = unit([0, 0.62, h.tieZ - 0.6]); const p = h.tieZ > 0.95 ? onHead(D, MID, unit([0, 0.25, 1])) : onHead(D, MID, d); return add(p, slope(D, p), 0.03); })() : null;
+  const tied = (s) => { const d = unit(s ? [s * 0.56, 0.4, h.tieZ - 0.6] : [0, 0.62, h.tieZ - 0.6]); const p = h.tieZ > 0.95 ? onHead(D, MID, unit([0, 0.25, 1])) : onHead(D, MID, d); return add(p, slope(D, p), 0.03); }, ties = h.tie > 0.5 ? (h.pair > 0.5 ? [tied(1), tied(-1)] : [tied(0)]) : [];
   const part = 0.12 * parting;
   // Roots all over the scalp, evenly.
   const g = PI * (3 - sqrt(5));
@@ -73,6 +73,8 @@ export function hairShapes(set, style, s, { seed = 1, parting = 0.3, thin = 0.3,
     const z = 1 - (1.72 * (i + 0.5)) / n, q = sqrt(max(0, 1 - z * z)), w = i * g, dir = [Math.cos(w) * q, Math.sin(w) * q, z], root = onHead(D, MID, dir), line = hairline(root, eye, h.line);
     if (root[2] < line || (h.strip && abs(root[0]) > h.strip)) continue;
     const front = clamp((-(root[1]) - 0.1) / 0.35, 0, 1), N = slope(D, root), away = unit([root[0] - part, 0, 0])[0], edge = clamp((root[2] - line) / 0.14, 0, 1);
+    // Which of the ties it's drawn to: its own side's; of hair half up only what grows above the ears.
+    const tie = ties.length && !(h.half > 0.5 && root[2] < 0.7) ? ties[ties.length > 1 && root[0] < 0 ? 1 : 0] : null;
     let L = h.length * lerp(0.86, 1.08, rnd()), p = add(root, N, r0 * 0.25), pts = [], stop = null;
     // How far off the head this lock lies: those from higher up lie over the others.
     const high = clamp((root[2] - 0.35) / 0.65, 0, 1), off = r0 * 0.35 + h.volume * lerp(0.15, 1, high) * edge ** 0.5;
@@ -105,8 +107,8 @@ export function hairShapes(set, style, s, { seed = 1, parting = 0.3, thin = 0.3,
     }
     locks.push(pts);
   }
-  out.push(...clumped(locks, 9, tie ? 0.3 : h.clump).map((l) => (cover ? l.map((q) => [...pressed([q[0], q[1], q[2]], q[3]), q[3]]) : l)).flatMap((p) => lock('Lock', p, s, blend, least)));
-  if (tie) {
+  out.push(...clumped(locks, 9, ties.length && h.half <= 0.5 ? 0.3 : h.clump * clamp(1.45 - 0.6 * h.length, 0.35, 1)).map((l) => (cover ? l.map((q) => [...pressed([q[0], q[1], q[2]], q[3]), q[3]]) : l)).flatMap((p) => lock('Lock', p, s, blend, least)));
+  for (const tie of ties) {
     const at = (p) => p.map((c) => c * s);
     if (h.bun > 0.02) { // coils
       const o = add(tie, slope(D, tie), h.bun * 0.55), N = slope(D, tie), X = unit([1, 0, 0]), Y = unit([N[1] * X[2] - N[2] * X[1], N[2] * X[0] - N[0] * X[2], N[0] * X[1] - N[1] * X[0]]);
@@ -115,7 +117,7 @@ export function hairShapes(set, style, s, { seed = 1, parting = 0.3, thin = 0.3,
     }
     if (h.tail > 0.05) {
       out.push({ name: 'Tie', shape: 'sphere', r: 0.062 * s, at: at(tie), blend: 0.01 * s });
-      for (let k = 0; k < 34; k++) { const a = rnd() * 2 * PI, q = sqrt(rnd()) * 0.055, pts = [], L = h.tail * lerp(0.8, 1.05, rnd()); let p = [tie[0] + Math.cos(a) * q * 0.5, tie[1] + 0.01, tie[2] + Math.sin(a) * q * 0.5], v = [Math.cos(a) * 0.12, 1, 0.25 + 0.2 * Math.sin(a)]; for (let i = 0; i <= 12; i++) { const u = i / 12; pts.push([p[0] + 0.012 * Math.sin(u * 7 + a), p[1], p[2], 0.024 * (u < 0.6 ? 1 : lerp(1, 0.22, (u - 0.6) / 0.4))]); v = unit(add(v, [0, -0.05, -0.62])); p = add(p, v, L / 12); const d = D(...p); if (d < 0.05) p = add(p, slope(D, p), 0.05 - d); } out.push(...lock('Tail', pts, s, 0.006, least)); }
+      for (let k = 0; k < 34; k++) { const a = rnd() * 2 * PI, q = sqrt(rnd()) * 0.055, pts = [], L = h.tail * lerp(0.8, 1.05, rnd()); let p = [tie[0] + Math.cos(a) * q * 0.5, tie[1] + 0.01, tie[2] + Math.sin(a) * q * 0.5], v = ties.length > 1 ? [Math.sign(tie[0]) * 0.95, 0.3 + Math.cos(a) * 0.12, 0.2 + 0.2 * Math.sin(a)] : [Math.cos(a) * 0.12, 1, 0.25 + 0.2 * Math.sin(a)]; for (let i = 0; i <= 12; i++) { const u = i / 12; pts.push([p[0] + 0.012 * Math.sin(u * 7 + a), p[1], p[2], 0.024 * (u < 0.6 ? 1 : lerp(1, 0.22, (u - 0.6) / 0.4))]); v = unit(add(v, [0, -0.05, -0.62])); p = add(p, v, L / 12); const d = D(...p); if (d < 0.05) p = add(p, slope(D, p), 0.05 - d); } out.push(...lock('Tail', pts, s, 0.006, least)); }
     }
     if (h.braid > 0.05) out.push(...plait('Braid', add(tie, [0, 0.03, -0.02]), h.braid, 0.072, s, least, 0.02));
   }

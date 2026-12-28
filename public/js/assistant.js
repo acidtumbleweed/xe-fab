@@ -303,7 +303,7 @@ export function assistantPanel(root, host) {
   // The project as the assistant gets it: the facts, and pictures of it as it is now when the agent can see them.
   async function context(mode) {
     const facts = host.facts();
-    const body = { mode, design: facts.design, problems: facts.problems, parts: facts.parts, edits: facts.edits, boards: host.boards() };
+    const body = { mode, design: facts.design, library: facts.library, problems: facts.problems, parts: facts.parts, edits: facts.edits, boards: host.boards() };
     if (status.vision && mode !== 'ideas') {
       try { body.views = (await host.views()).filter(Boolean); } catch { /* sent without them */ }
     }

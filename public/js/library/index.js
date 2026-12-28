@@ -7,7 +7,8 @@
 //       anchor's own frame, at and turn counting from there, and takes its size from it when none is set.
 //   of: an asset that follows another (clothes of a body): made from that one's settings, in its place.
 //
-// A pack:       {id, name, about, assets: [asset, ...]}
+// A pack:       {id, name, about, assets: [asset, ...], one?: what's put on its assets is one thing with them, printed as one
+//                 (a figure in a part for each colour), so its parts may run into each other}
 // An asset:     {id, name, group, about, settings: {key: setting}, make(set, ctx) → {shapes, anchors?, notes?}, joins?, op?}
 //   make gives plain shapes (sculpt.js) in millimetres in the asset's own frame, and anchors {name: {m | at, turn, size}}.
 //   joins: its shapes go into the list one by one (an eye's socket cuts the face it's put on); without it they're made

@@ -83,6 +83,8 @@ build/ by `composer build`), plain ES modules in public/js (no build step, no pa
   process (`FITS`: nylon, resin, fdm; `PROCESSES` names them and sets the order's material: the person orders from print
   services and can't test-print), absolute; bodies start clear of the housing above; pairs kept apart at the middle). Tests make every preset
   at several heights and printers and expect no notes.
+- **Library** (`public/js/library/`): packs of ready-made pieces a recipe uses by name; read docs/LIBRARY.md first. Each
+  build chat sends `libraryGuide()`, so an asset's `about` texts are the assistant's manual.
 - **Weapons**: `Assistant::WEAPONS` goes into every system prompt (cases, builds, models). Keep it whole: no weapons,
   parts, accessories or replicas; figures and model vehicles only with weapons moulded on, simplified, non-working and
   clearly miniature.
