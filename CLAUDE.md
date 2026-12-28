@@ -119,3 +119,6 @@ build/ by `composer build`), plain ES modules in public/js (no build step, no pa
   them (`Chats::DropFailed`) and asks the last message again.
 - Tests (keep green): `php tests/run.php` and `node tests/js.all.mjs` (js.test.mjs in four shards). Browser: the README's php -S line + Playwright
   with `--use-gl=swiftshader --enable-unsafe-swiftshader`.
+- **Releases**: a pushed `v<version>` tag (xe-deploy) → `.github/workflows/release.yml` → `bin/release.sh` (both the copies all the apps
+  share: change them in xe-deploy) → bundled, fetched and system files, packed and signed (secret `PHPXE_SIGNING_KEY`; none = the
+  release fails). xe-market shows an app only when its `market/apps.json` lists it.
