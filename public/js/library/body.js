@@ -280,8 +280,8 @@ function core(sk, F, set, some = { neck: true, arm: 0, fore: 0, thigh: 0, shin: 
   onChest.push(...both([{ name: 'Left shoulder line', shape: 'capsule', from: [k(0.02), k(0.008), C * 1.05], to: [D.shoulder * 0.93, 0, C - k(0.012)], r: k(0.021 + 0.009 * mp) * L ** 0.5, r2: k(0.0245 + 0.004 * mp) * L ** 0.6, blend: k(0.034), at: [0, 0, 0] }, { name: 'Left neck slope', shape: 'capsule', from: [k(0.012), k(0.016), C + k(0.03 + 0.008 * mp)], to: [D.shoulder * 0.7, k(0.01), C + k(0.002)], r: k(0.017 + 0.009 * mp), r2: k(0.017 + 0.006 * mp), blend: k(0.03), at: [0, 0, 0] }]).map((n) => (n.name.startsWith('Right') ? { ...n, from: [-n.from[0], n.from[1], n.from[2]], to: [-n.to[0], n.to[1], n.to[2]] } : n)));
   shapes.push(...onChest.map((n) => ({ name: n.name, shape: 'group', m: sk.chest, blend: n.blend, shapes: [{ ...n, blend: 0 }] })));
   if (some.neck) {
-  // The neck, from inside the chest up into the head.
-  const nr = D.hh * lerp(0.2, 0.165, S) * (1 + 0.14 * mp + 0.12 * Math.max(0, D.f)) * lerp(1, 0.86, D.young) * (set.style === 'cute' ? 0.8 : 1) * Math.sqrt(D.wide), top = apply(sk.neck, 0, 0, D.hh * 0.05), low = apply(sk.base, 0, 0, -k(0.02));
+  // The neck, from inside the chest up into the head: a little within the head's own (face.js), which runs down over it.
+  const nr = D.hh * lerp(0.23, 0.2, S) * (1 + 0.12 * mp + 0.12 * Math.max(0, D.f)) * lerp(1, 0.96, D.young) * (set.style === 'cute' ? 0.8 : 1) * Math.sqrt(D.wide), top = apply(sk.neck, 0, -D.hh * lerp(0.03, 0.012, S), D.hh * 0.05), low = apply(sk.base, 0, 0, -k(0.02));
   shapes.push({ name: 'Neck', shape: 'capsule', from: low, to: top, r: Math.max(D.thin, nr * 1.1), r2: Math.max(D.thin, nr), blend: k(0.028) });
   }
   for (const f of F.limbs) if (some[f.part] < 1) shapes.push(loft(f, { from: some[f.part], blend: { arm: k(0.022), fore: k(0.006), thigh: k(0.018), shin: k(0.006) }[f.part] }));
@@ -327,6 +327,7 @@ function flat(shapes, grow) {
 function anchorsOf(sk, F) {
   const { D } = sk, k = (v) => v * D.B, a = {}, put = (name, m, size) => { a[name] = size === undefined ? { m } : { m, size }; };
   put('neck', sk.neck, D.hh);
+  { const m = sk.neck, d = [3, 7, 11].map((i) => sk.base[i] - m[i]), l = [0, 1, 2].map((j) => m[j] * d[0] + m[4 + j] * d[1] + m[8 + j] * d[2]), q = Math.max(0.3 * D.hh, -l[2]); a.neck.down = [l[0] / q, l[1] / q]; } // (the way the neck goes down from the head: across, for each 1 down)
   for (const x of sk.arms) { const n = x.side > 0 ? 'left' : 'right'; if (x.grip) { put(`${n} hand`, x.grip, D.hand); if (x.grip[10] > 0.94) a[`${n} hand`].ground = x.grip[11] / x.grip[10]; } /* how far down the ground is, along what stands in it */ put(`${n} wrist`, x.hand, D.hand); put(`${n} shoulder`, chain(x.upper, move([x.side * k(0.02), 0, k(0.02)])), k(0.06)); }
   for (const g of sk.legs) put(`${g.side > 0 ? 'left' : 'right'} foot`, g.foot, D.foot);
   put('waist', chain(sk.pelvis, move([0, 0, D.waist * 0.9])), k(0.16)); put('hips', sk.pelvis, F.hips * 1.98); // (the hips' own width, so what hangs there is beside them)

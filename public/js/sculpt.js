@@ -261,7 +261,7 @@ export function resolveBuild(build) {
 
   // Where a node goes (its anchor, at and turn), and its anchor's size.
   function place(n, part, trail) {
-    let ground = null, base = I, size = null;
+    let ground = null, base = I, size = null, down = null;
     if (n.on) {
       const cut = n.on.lastIndexOf('/'), name = n.on.slice(0, cut), anchor = n.on.slice(cut + 1), got = find(name, part);
       if (!got || trail.includes(name)) say(`${n.name}: there's no library asset named "${name}" to go on.`);
@@ -269,26 +269,26 @@ export function resolveBuild(build) {
         join(part, got, anchor);
         const host = asset(got[0], got[1], [...trail, name]), a = host.anchors[anchor] || host.anchors[Object.keys(host.anchors).find((k) => k.toLowerCase() === anchor.toLowerCase())];
         if (!a) say(`${n.name}: ${name} has no anchor "${anchor}" (${Object.keys(host.anchors).join(', ') || 'none'}).`);
-        else { base = mul(host.m, a.m || own(a)); size = a.size ?? null; ground = a.ground ?? null; }
+        else { base = mul(host.m, a.m || own(a)); size = a.size ?? null; ground = a.ground ?? null; down = a.down ?? null; }
       }
     }
-    return { m: mul(base, own(n)), size, ground };
+    return { m: mul(base, own(n)), size, ground, down };
   }
 
   function asset(n, part, trail = [n.name]) {
     if (ready.has(n)) return ready.get(n);
     const a = assetOf(n.asset), s = n.scale || 1;
-    let { m, size, ground } = place(n, part, trail), of = null;
+    let { m, size, ground, down } = place(n, part, trail), of = null;
     if (n.of) {
       const got = find(n.of, part);
       if (!got || trail.includes(n.of)) say(`${n.name}: there's no library asset named "${n.of}" for it to go with.`);
       else { join(part, got); const host = asset(got[0], got[1], [...trail, n.of]); of = { asset: got[0].asset, set: fullSettings(assetOf(got[0].asset), got[0].set), size: host.size, others: build.parts.flatMap((p) => p.shapes).filter((q) => q !== n && q.asset === n.asset && q.of === n.of).map((q) => q.set || {}), along: build.parts.flatMap((p) => p.shapes).filter((q) => q.of === n.of && q.asset !== n.asset && assetOf(q.asset)).map((q) => ({ asset: q.asset, set: fullSettings(assetOf(q.asset), q.set) })) }; if (!n.on) m = mul(host.m, own(n)); }
     }
-    const op = n.op || a.op || 'add', key = JSON.stringify([n.asset, n.set || 0, s, size, ground, of, op]);
+    const op = n.op || a.op || 'add', key = JSON.stringify([n.asset, n.set || 0, s, size, ground, down, of, op]);
     let out = made.get(key);
     if (!out) {
-      const got = a.of && !of ? { shapes: [] } : a.make(fullSettings(a, n.set), { of, size: size === null ? null : size / s, ground: ground === null ? null : ground / s, op });
-      const anchors = Object.fromEntries(Object.entries(got.anchors || {}).map(([k, v]) => { const q = own(v); return [k, { m: q.map((c, i) => (i % 4 === 3 ? c * s : c)), size: v.size === undefined ? null : v.size * s, ground: v.ground === undefined ? null : v.ground * s }]; }));
+      const got = a.of && !of ? { shapes: [] } : a.make(fullSettings(a, n.set), { of, size: size === null ? null : size / s, ground: ground === null ? null : ground / s, down, op });
+      const anchors = Object.fromEntries(Object.entries(got.anchors || {}).map(([k, v]) => { const q = own(v); return [k, { m: q.map((c, i) => (i % 4 === 3 ? c * s : c)), size: v.size === undefined ? null : v.size * s, ground: v.ground === undefined ? null : v.ground * s, down: v.down ?? null }]; }));
       out = { shapes: got.shapes.map((q) => scaled(whole(q), s)), anchors, notes: got.notes || [] };
     }
     made.delete(key); made.set(key, out);

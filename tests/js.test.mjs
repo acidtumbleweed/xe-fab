@@ -854,6 +854,17 @@ test('assistant: the figure in its instructions is made as written', async () =>
   assert.deepEqual(plain.parts.map((p) => p.figure), raw.parts.map(() => plain.parts[0].figure));
   assert.ok(plain.parts[0].figure && libraryGuide().length < 60000);
 });
+test("library: the head's neck runs into the body's without a step, whoever it is and wherever they look", async () => {
+  for (const [set, face] of [[{ figure: 'feminine' }, { figure: 'feminine' }], [{ figure: 'masculine', build: 'muscular' }, { figure: 'masculine' }], [{ age: 'old' }, { years: 80 }], [{ age: 'child' }, { years: 9 }], [{ figure: 'feminine', look: 45, nod: -18 }, {}]]) {
+    const { build } = await resolved([{ name: 'A', shapes: [body({ pose: 'stand', height: 100, ...set }), asset('Head', 'people/head', { on: 'Body/neck', set: face })] }]), f = distanceOf(build.parts[0], 0.2);
+    let head; (function find(l) { for (const n of l) { if (n.shape === 'group' && n.shapes?.some((q) => q.shape === 'face')) head = { m: n.m, s: n.shapes.find((q) => q.shape === 'face').size }; else if (n.shape === 'face') head = { m: n.m, s: n.size }; else if (n.shapes) find(n.shapes); } })(build.parts[0].shapes);
+    const { m, s } = head, W = (x, y, z) => f(...[0, 4, 8].map((o) => m[o] * x * s + m[o + 1] * y * s + m[o + 2] * z * s + m[o + 3]));
+    let worst = 0; // how far out the skin is, down the front and the front's sides, from under the jaw to the collarbone.
+    for (const a of [-0.7, 0, 0.7]) { const out = []; for (let z = -0.08; z > -0.34; z -= 0.02) { let r = 0.02; while (r < 0.6 && W(Math.sin(a) * r, -Math.cos(a) * r, z) < 0) r += 0.002; out.push(r); }
+      const drop = out.slice(1).map((r, i) => out[i] - r), sudden = Math.max(...drop.slice(1, -1).map((d, i) => d - (drop[i] + drop[i + 2]) / 2)); worst = Math.max(worst, sudden); }
+    assert.ok(worst < 0.012, `${JSON.stringify(set)}: in by ${worst.toFixed(3)} of a head at once`);
+  }
+});
 test('library: folds are round everywhere: no crease along them, at their ends or where they meet', () => {
   const line = (y, r) => [...Array(9)].map((_, i) => [i - 4, y + 0.3 * Math.sin(i), 0, r * (0.25 + 0.75 * Math.sin((Math.PI * i) / 8))]);
   const { f, most } = reliefOf([{ kind: 'folds', paths: [line(0, 1), line(1.9, 0.7), line(-0.8, 0.5)], ease: 0.5, r: 1, depth: 0.6 }]), h = 0.1; // (about a third of a grid cell for folds this size)

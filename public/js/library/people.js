@@ -73,7 +73,7 @@ export const people = {
       },
       make: (p, ctx) => {
         const s = p.size ?? ctx.size ?? 30, set = headSet(p, s), { eyes } = headOf(set), at = (x, z) => { const y = faceAt(set, x, z); return { at: [x * s, (y ?? 0) * s, z * s], size: s }; }, eye = (e) => ({ at: [e.c[0] * s, (e.c[1] - e.r) * s, e.c[2] * s], size: e.r * 2 * s }), z = eyes[0].c[2];
-        return { shapes: [{ name: 'Head', shape: 'face', size: s, set }, ...browShapes(set, p.eyebrows, s)], anchors: { crown: { at: [0, 0, s], size: s }, forehead: at(0, z + 0.22), 'left ear': { at: [0.38 * s, -0.02 * s, z * s], size: s }, 'right ear': { at: [-0.38 * s, -0.02 * s, z * s], size: s }, 'left eye': eye(eyes[0]), 'right eye': eye(eyes[1]), nose: at(0, z - 0.17), mouth: at(0, z - 0.3), chin: at(0, 0.05) } };
+        return { shapes: [{ name: 'Head', shape: 'face', size: s, set, ...(ctx.down ? { down: ctx.down, blend: s * 0.05 } : {}) }, ...browShapes(set, p.eyebrows, s)], anchors: { crown: { at: [0, 0, s], size: s }, forehead: at(0, z + 0.22), 'left ear': { at: [0.38 * s, -0.02 * s, z * s], size: s }, 'right ear': { at: [-0.38 * s, -0.02 * s, z * s], size: s }, 'left eye': eye(eyes[0]), 'right eye': eye(eyes[1]), nose: at(0, z - 0.17), mouth: at(0, z - 0.3), chin: at(0, 0.05) } };
       },
     },
     {

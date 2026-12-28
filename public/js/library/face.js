@@ -219,8 +219,27 @@ function surfaceOf(set, fine) {
   });
 }
 // For sculpt.js: the shape's distance and box, `size` millimetres from chin to crown.
-export function faceShape({ set, size: s }) {
-  const { f, box } = surfaceOf(set, s >= 26);
+// On a body (down: across, for each 1 down) the neck doesn't end in a cut: below a slanted plane, just over this head's
+// lower edge all round, it goes on as it is there, bending the body's way and ever faster thinner, until it's in the
+// body's own.
+const EDGE = [4225, 4268], TAPER = 2.4, STEEP = 0.75; // (the edge's points in the data)
+function cutOf({ P }) {
+  const E = []; for (let v = EDGE[0]; v <= EDGE[1]; v++) E.push([P[v * 3 + 1], P[v * 3 + 2]]);
+  const my = E.reduce((n, e) => n + e[0], 0) / E.length, mz = E.reduce((n, e) => n + e[1], 0) / E.length, slope = clamp(E.reduce((n, [y, z]) => n + (y - my) * (z - mz), 0) / E.reduce((n, [y]) => n + (y - my) ** 2, 0), 0, 0.6);
+  return { slope, z: max(...E.map(([y, z]) => z - slope * y)) + 0.012 };
+}
+function goesDown({ f, box }, cut, [dx, dy]) {
+  const end = -0.62, reach = max(abs(dx), abs(dy)) * 0.5;
+  const g = (x, y, z, need = Infinity) => {
+    const s = cut.z + cut.slope * y - z;
+    if (s <= 0) return f(x, y, z, need);
+    const over = (s * s) / (s + 0.1), X = x - dx * over, Y = y - dy * over, thin = s < STEEP / (2 * TAPER) ? TAPER * s * s : STEEP * s - (STEEP * STEEP) / (4 * TAPER);
+    return max((f(X, Y, cut.z + cut.slope * Y, need) + thin) * 0.78, end - z);
+  };
+  return { f: g, box: [[box[0][0] - reach, box[0][1] - reach, end], [box[1][0] + reach, box[1][1] + reach, box[1][2]]] };
+}
+export function faceShape({ set, size: s, down }) {
+  const own = surfaceOf(set, s >= 26), { f, box } = down ? goesDown(own, cutOf(headOf(set)), down) : own;
   return [(x, y, z, need = Infinity) => s * f(x / s, y / s, z / s, need / s), box.map((b) => b.map((v) => v * s))];
 }
 // Where the face is at (x, z), looking at it from the front; null where there's none.

@@ -88,6 +88,9 @@ photorealistic in form.
 
 - `relief.js`: what a layer's surface does on top of its shape: folds, hems, stitches, weave, leather, mail, scales,
   quilting, fur, dents. `cloth.js` says where folds run on a posed body; sculpt.js sets them on the garment's surface.
+- The neck: a head has its own down to a cut (`EDGE` in face.js). On a body it goes on below that (`goesDown`), the way
+  the anchor's `down` says, thinner and thinner into the body's neck, which is as wide as a real one (0.20-0.23 heads)
+  and just inside it. Keep the two in step: a body's neck thinner than the head's showed as a ring.
 - Folds must stay smooth (the user saw them as jagged): `softFolds` gives each a round crest, a foot that starts at
   nothing, a width it keeps to its ends, and melts neighbours together. A ridge or valley that turns within a cell or
   two comes out as teeth. Cloth parts (`soft`) are thinned less and sharpened only at real edges, or they show flat
