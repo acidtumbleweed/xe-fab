@@ -63,15 +63,28 @@ export function prose(text) {
   return blocks;
 }
 
+// A conversation as saved, and what was added here while it was loading (a message just sent) after it, once.
+export function joined(saved, shown) {
+  const last = saved[saved.length - 1];
+  return [...saved, ...shown.filter((m) => !saved.some((x) => x.id === m.id) && !(m.id === 'pending' && last?.role === 'user' && last.text === m.text))];
+}
+
+// How long something has been going: 0:07, 2:15.
+export const elapsed = (ms) => { const n = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`; };
+
 // host: {desktop, project(), facts() → {design?, problems, parts?, edits?}, boards(),
 //        apply({design} | {edits}) → Promise of what checking it changed, state() → the same for Undo,
 //        views() → Promise of pictures of the project now (data: URLs), sections([{axis, at}]) → Promise of a picture,
+//        ready() → Promise: the project is opened and made (its pictures can be taken),
+//        working({text, time} | null): what's going on for the open project, to show outside the tab too,
 //        toast(text, kind)}
 export function assistantPanel(root, host) {
   let status = { state: 'off', label: 'AI: checking…', vision: false };
   let messages = [];
   let pictures = []; // data: URLs waiting to be sent
   let busy = false;
+  let task = null; // what's going on: {id: its project, name, text, since, mine: the message sent, until it's saved}
+  let ticking = 0;
   let projectId = null;
   let looks = 0;
   const undo = new Map(); // message id → the design before it was applied
@@ -84,6 +97,9 @@ export function assistantPanel(root, host) {
   const clear = el('button', { type: 'button', class: 'button small', title: 'Forget this conversation (the design stays)', onclick: clearChat }, 'Clear');
   const head = el('div', { class: 'agent-status row' }, dot, label, el('span', { class: 'spacer' }), connect, clear);
   const list = el('div', { class: 'chat', 'aria-live': 'polite' });
+  // What's going on, under the conversation: always in sight, however far the list is scrolled.
+  const nowText = el('span', { role: 'status' }), nowTime = el('span', { class: 'now-time', 'aria-hidden': 'true' }), nowHint = el('span', { class: 'now-hint' });
+  const now = el('div', { class: 'now', hidden: true }, el('span', { class: 'spinner', 'aria-hidden': 'true' }), nowText, nowTime, nowHint);
   const tray = el('div', { class: 'chat-pictures' });
   const input = el('textarea', { class: 'input chat-input', rows: '3', placeholder: 'Describe what you are building, or what to change. Add pictures of the device, a sketch or a case you like.', 'aria-label': 'Message to the assistant' });
   const file = el('input', { type: 'file', accept: 'image/jpeg,image/png,image/gif,image/webp', multiple: true, hidden: true });
@@ -93,7 +109,7 @@ export function assistantPanel(root, host) {
   const check = el('label', { class: 'check small', title: 'After each design, the assistant looks at renders of it and fixes what doesn\'t match (needs an agent that sees pictures)' }, checkBox, ' Check its work');
   const sendButton = el('button', { type: 'button', class: 'button primary small', onclick: () => send('chat') }, 'Send');
   const composer = el('div', { class: 'composer' }, tray, input, el('div', { class: 'row' }, addPicture, ideas, check, el('span', { class: 'spacer' }), sendButton), file);
-  root.append(head, list, composer);
+  root.append(head, list, now, composer);
 
   checkBox.addEventListener('change', () => localStorage.setItem('xefab.check', checkBox.checked ? 'yes' : 'no'));
   input.addEventListener('keydown', (e) => {
@@ -172,28 +188,42 @@ export function assistantPanel(root, host) {
   // ---- The conversation ----
   async function open(project) {
     projectId = project ? project.id : null;
-    messages = [];
+    // Back to the project the assistant is still working on: its message isn't saved yet.
+    messages = task && task.id === projectId && task.mine ? [task.mine] : [];
     undo.clear();
     undone.clear();
     pictures = [];
     drawTray();
     drawStatus();
     draw();
+    drawNow();
     if (!projectId) return;
     try {
       const got = await get(`/projects/${projectId}/chat`);
-      if (projectId === project.id) { messages = got; draw(); }
+      if (projectId === project.id) { messages = joined(got, messages); draw(); }
     } catch (err) {
       host.toast(err.message, 'error');
     }
   }
 
-  function draw(thinking = '') {
+  function draw() {
     const items = messages.map(message);
     if (!messages.length) items.push(intro());
-    if (thinking) items.push(el('div', { class: 'msg assistant thinking' }, el('span', { class: 'spinner', 'aria-hidden': 'true' }), ' ' + thinking));
     list.replaceChildren(...items);
     list.scrollTop = list.scrollHeight;
+  }
+
+  // The line under the conversation, and what the rest of the window shows (host.working).
+  function drawNow() {
+    const here = task && task.id === projectId, time = task ? Date.now() - task.since : 0;
+    now.hidden = !task || !projectId;
+    if (task) {
+      const text = here ? task.text : `Still working on “${task.name}”. It can be asked about this one after that.`;
+      if (nowText.textContent !== text) nowText.textContent = text; // only when it changes: it's read out
+      nowTime.textContent = elapsed(time);
+      nowHint.textContent = here && time > 15000 ? 'A detailed figure can take several minutes. You can look around meanwhile.' : '';
+    }
+    host.working(here ? { text: task.text, time: elapsed(time) } : null);
   }
 
   function intro() {
@@ -236,6 +266,7 @@ export function assistantPanel(root, host) {
 
   function message(m) {
     const box = el('div', { class: `msg ${m.role}${m.error ? ' error' : ''}${m.review ? ' review' : ''}${m.auto ? ' auto' : ''}` });
+    if (m.pending?.length) box.append(el('div', { class: 'msg-pictures' }, ...m.pending.map((u) => el('img', { src: u, alt: 'Picture sent' }))));
     if (m.images?.length) box.append(el('div', { class: 'msg-pictures' }, ...m.images.map((n) => el('a', { href: `/projects/${projectId}/chat/${n}`, target: '_blank', rel: 'noopener' }, el('img', { src: `/projects/${projectId}/chat/${n}`, alt: m.auto ? 'Sections xe-fab drew' : 'Picture sent', loading: 'lazy' })))));
     box.append(...prose(m.text));
     if (m.note) box.append(el('p', { class: 'note small' }, m.note));
@@ -292,15 +323,26 @@ export function assistantPanel(root, host) {
     // The failed answer goes; the person's message stays and is asked again.
     if (mode === 'again') messages = messages.filter((m, i) => !(m.error && i === messages.length - 1));
     // Shown at once; replaced by the saved message when the answer comes.
-    else messages.push({ id: 'pending', role: 'user', auto: mode === 'look', text: text || (mode === 'ideas' ? (host.project()?.kind === 'case' ? 'Give me some ideas for this case.' : 'Give me some ideas for this.') : mode === 'look' ? 'Here are the sections you asked for.' : ''), pending: sent.slice() });
+    const mine = mode === 'again' ? null : { id: 'pending', role: 'user', auto: mode === 'look', text: text || (mode === 'ideas' ? (host.project()?.kind === 'case' ? 'Give me some ideas for this case.' : 'Give me some ideas for this.') : mode === 'look' ? 'Here are the sections you asked for.' : ''), pending: sent.slice() };
+    if (mine) messages.push(mine);
     if (own) { input.value = ''; pictures = []; drawTray(); }
-    setBusy(true, mode === 'ideas' ? 'Thinking of ideas…' : mode === 'look' ? 'Looking at the sections…' : 'Thinking… (xe-agent may ask you to approve it first)');
+    const what = mode === 'ideas' ? 'Thinking of ideas…' : mode === 'look' ? 'Looking at the sections…' : 'Working on your request… (xe-agent may ask you to approve it first)';
+    busy = true;
+    let opened = false;
+    const ready = host.ready().then(() => { opened = true; });
+    await Promise.race([ready, new Promise((ok) => setTimeout(ok, 30))]);
+    setBusy(true, opened ? what : 'Got your request. Making the starting point first…', mine);
     try {
+      if (!opened) {
+        await ready;
+        if (id !== projectId) throw new Error('The project was closed before the assistant was asked: nothing was sent.');
+        setBusy(true, what, mine);
+      }
       const body = { ...(await context(mode)), text, images: sent };
       const r = await api(`/projects/${id}/chat`, { method: 'POST', body, failure: 'The assistant could not be asked.' });
       if (id !== projectId) return;
       messages = messages.filter((m) => m.id !== 'pending');
-      messages.push(...(r.mine ? [r.mine] : []), r.reply);
+      messages = joined(messages, [...(r.mine ? [r.mine] : []), r.reply]);
       await handle(r.reply, id);
     } catch (err) {
       messages = messages.filter((m) => m.id !== 'pending');
@@ -319,6 +361,7 @@ export function assistantPanel(root, host) {
       undo.set(reply.id, host.state());
       setBusy(true, reply.edits ? 'Making the changes…' : reply.build ? 'Making it…' : 'Building it…');
       reply.problems = await host.apply(change);
+      if (id !== projectId) return;
       draw();
     }
     if (reply.sections?.length && looks < LOOKS) {
@@ -350,16 +393,14 @@ export function assistantPanel(root, host) {
     }
   }
 
-  function setBusy(on, thinking = '') {
+  function setBusy(on, text = '', mine = null) {
     busy = on;
+    task = on ? { id: projectId, name: host.project()?.name || '', since: Date.now(), ...task, text, mine } : null;
+    clearInterval(ticking);
+    if (on) ticking = setInterval(drawNow, 1000);
     drawStatus();
-    // Pictures still waiting for an answer show in the pending message.
-    draw(on ? thinking : '');
-    const pending = messages.find((m) => m.id === 'pending');
-    if (pending?.pending?.length) {
-      const last = [...list.querySelectorAll('.msg.user')].pop();
-      last?.prepend(el('div', { class: 'msg-pictures' }, ...pending.pending.map((u) => el('img', { src: u, alt: 'Picture sent' }))));
-    }
+    draw();
+    drawNow();
   }
 
   async function clearChat() {

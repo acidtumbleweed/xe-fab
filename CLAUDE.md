@@ -109,7 +109,9 @@ build/ by `composer build`), plain ES modules in public/js (no build step, no pa
   project context goes in the LAST user turn, for review in its own turn with the renders; a reply's last ```json block
   = design, ideas, edits or sections), `Chats` (chats/<id>.json + pictures, checked by magic bytes; deleted with the project). Page:
   `assistant.js` (pictures shrunk to 1568 px JPEG, apply via host → normalize, Undo, review loop with `renders()` in
-  main.js: four views in one JPEG). Test without xe-agent: `tests/fake-agent.php` (how to start it at its top; advert in
+  main.js: four views in one JPEG). What it's doing shows in `.now` under the conversation, `#agent-chip` over the view and on
+  its tab (`task`, `drawNow`, `host.working`): never only inside the list, which is redrawn. New…'s description goes in with
+  `openProject(id, request)`: shown at once, sent when the starting point is made (`host.ready`). Test without xe-agent: `tests/fake-agent.php` (how to start it at its top; advert in
   `$XDG_RUNTIME_DIR/phpxe-desktop/services/com.acidtumbleweed.xeagent.json` with "paths": ["/v1/"], `X-Phpxe-Secret`).
   Models: task `edit` with `SYSTEM_MODEL` + `EDITS`; replies carry {"edits", "parts"?: settings hidden/name/color,
   made by main.js `setParts`} or {"sections"} (assistant.js draws and

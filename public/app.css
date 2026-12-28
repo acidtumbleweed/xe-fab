@@ -294,7 +294,25 @@ details.group summary { cursor: pointer; color: var(--muted); margin-bottom: 8px
 .msg.review { border-style: dashed; }
 .msg.error { border-color: #6b3434; background: var(--danger-bg); }
 .msg.hint { align-self: stretch; max-width: none; background: none; border: 1px dashed var(--border); }
-.msg.thinking { color: var(--muted); display: flex; align-items: center; gap: 6px; }
+/* What the assistant is doing: under the conversation, over the view, and on its tab */
+.now {
+  display: grid; grid-template-columns: auto 1fr auto; gap: 2px 8px; align-items: center; margin: 8px 0; padding: 8px 10px;
+  background: var(--accent-bg); border: 1px solid #2d5684; border-radius: 8px;
+}
+.now[hidden], .agent-chip[hidden] { display: none; }
+.now-hint { grid-column: 2 / -1; font-size: 12px; color: #a9bfdb; }
+.now-hint:empty { display: none; }
+.now-time { font-variant-numeric: tabular-nums; font-size: 12px; color: #a9bfdb; }
+.now .spinner, .agent-chip .spinner { border-color: var(--accent); border-top-color: transparent; flex: none; }
+.agent-chip {
+  display: inline-flex; gap: 10px; align-items: center; max-width: 100%; font: inherit; font-size: 13px; text-align: left; color: #e6f1ff; cursor: pointer;
+  padding: 7px 14px; background: var(--accent-bg); border: 1px solid var(--accent); border-radius: 20px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+.agent-chip:hover { background: #24436a; }
+.agent-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tabs button.working { color: var(--accent); }
+.tabs button.working::after { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: 0.25; } }
 .msg .note { color: var(--warn); }
 .msg-actions { margin-top: 6px; gap: 6px; align-items: center; }
 .msg-pictures { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 6px; }

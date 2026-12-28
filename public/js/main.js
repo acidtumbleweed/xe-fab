@@ -45,6 +45,7 @@ let spread = false;      // a model's parts drawn apart
 let caseNotes = [];      // what normalize() changed and the builder noted, for the assistant
 let buildNotes = [];     // a build's: what normalizeBuild() changed and making it noticed
 let buildRun = 0;
+let opening = Promise.resolve(); // settles when the project being opened is shown (the assistant's first request waits for it)
 let buildReady = Promise.resolve(); // settles when the recipe's own detail is made (exports wait for it)
 
 const ws = workspace();
@@ -76,8 +77,17 @@ const assistant = assistantPanel($('#assistant-panel'), {
   // Pictures of the project as it is now, sent with each message (and to check a change): data: URLs.
   views: () => current?.kind === 'case' ? renders().then((r) => (r ? [r] : [])) : modelViews(),
   sections: (list) => modelSections(list),
+  ready: () => opening,
+  working: (now) => {
+    $('#agent-chip').hidden = !now;
+    $('[data-tab=assistant]').classList.toggle('working', !!now);
+    if (!now) return;
+    $('#agent-chip-text').textContent = now.text.replace(/ \(.*\)$/, '');
+    $('#agent-chip-time').textContent = now.time;
+  },
   toast: (text, kind) => toast(text, kind),
 });
+$('#agent-chip').addEventListener('click', () => { ws.toggle('panel', true); showTab('assistant'); });
 
 const tool = tools(viewer, ws, {
   kind: () => current?.kind || null,
@@ -467,7 +477,12 @@ function drawList() {
 $('#search').addEventListener('input', drawList);
 $('#filter').addEventListener('change', drawList);
 
-async function openProject(id) {
+// request: what to ask the assistant about it straight away (New…'s description).
+function openProject(id, request = '') {
+  return (opening = opened(id, request).catch((err) => toast(err.message, 'error')));
+}
+
+async function opened(id, request) {
   await flushSave();
   let p;
   try {
@@ -495,6 +510,12 @@ async function openProject(id) {
   buildRun++;
   busy(''); // the last project's making, if it was still going, no longer says when it's done
   buildNotes = [];
+  // Before it's made, so the request shows at once; it goes out when there's something to show the assistant.
+  assistant.open(p);
+  if (request) {
+    showTab('assistant');
+    assistant.ask(request);
+  }
   if (p.kind === 'case') {
     partsList.clear();
     const { design, problems } = normalize(p.design);
@@ -512,7 +533,6 @@ async function openProject(id) {
     await showModel(p);
   }
   if (current !== p) return; // deleted, or another opened, while it was being made
-  assistant.open(p);
   viewer.fit();
   drawList();
   setTitle();
@@ -840,12 +860,7 @@ $('#new-form').addEventListener('submit', async (e) => {
     $('#new-sheet').hidden = true;
     f.reset();
     await loadList();
-    await openProject(p.id);
-    // A description for the assistant: it designs the first version straight away.
-    if (describe) {
-      showTab('assistant');
-      assistant.ask(describe);
-    }
+    await openProject(p.id, describe); // with a description, the assistant designs the first version straight away
   } catch (err) {
     toast(err.message, 'error');
   }

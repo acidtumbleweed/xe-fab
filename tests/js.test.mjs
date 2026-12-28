@@ -1,6 +1,7 @@
 // xe-fab's browser code, run in Node: node tests/js.test.mjs
 // (JS_SHARD=1/4 runs every fourth test from the first, so four runs side by side do them all; `node tests/js.all.mjs`.)
 import assert from 'node:assert/strict';
+import { elapsed, joined } from '../public/js/assistant.js';
 import { BOARDS } from '../public/js/boards.js';
 import { readFileSync, readdirSync } from 'node:fs';
 import { box, cylinder, fromTriangles, openEdgesIn, roundedBox } from '../public/js/csg.js';
@@ -574,6 +575,15 @@ test('page: every preset has its picture, and questions are asked in the page', 
   for (const { key } of PRESETS) assert.ok(readFileSync(new URL(`img/presets/${key}.webp`, root)).length > 1000, key);
   // The launcher's own message box locks the window up.
   for (const f of readdirSync(new URL('js/', root)).filter((n) => n.endsWith('.js'))) assert.doesNotMatch(readFileSync(new URL(`js/${f}`, root), 'utf8'), /dialog\.message\(|\bconfirm\(/, f);
+});
+
+test('assistant: a request sent while the conversation loads stays in it', () => {
+  const sent = { id: 'pending', text: 'A gardener robot' };
+  assert.deepEqual(joined([], [sent]), [sent]);
+  assert.deepEqual(joined([{ id: 'a' }], [{ id: 'a' }, sent]), [{ id: 'a' }, sent]);
+  assert.deepEqual(joined([{ id: 'b', role: 'user', text: 'A gardener robot' }], [sent]).length, 1, 'saved meanwhile: not twice');
+  assert.equal(elapsed(7400), '0:07');
+  assert.equal(elapsed(135000), '2:15');
 });
 
 test('builds: the presets fit together at any height, for each process', () => {
