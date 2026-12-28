@@ -24,6 +24,7 @@
 // Any node may have on: "Node/anchor": its at and turn count from an anchor of an asset (top level lists only).
 
 import { faceShape, loadFaces } from './library/face.js';
+import { grainOf, reliefOf, scaledRelief } from './library/relief.js';
 import { strands } from './library/surface.js';
 import { assetOf, checkSettings, fullSettings } from './library/index.js';
 import { textSegments, TEXT_CHARS } from './marks.js';
@@ -227,6 +228,7 @@ function scaled(n, s) {
   for (const k of ['points', 'profile', 'outline']) if (o[k]) o[k] = o[k].map(V);
   if (o.sections) o.sections = o.sections.map((q) => ({ at: V(q.at), size: V(q.size) }));
   if (o.paths) { o.paths = o.paths.map((p) => p.map(V)); o.ease *= s; }
+  if (o.relief) o.relief = scaledRelief(o.relief, s);
   if (o.m) o.m = o.m.map((v, i) => (i % 4 === 3 ? v * s : v));
   if (o.repeat?.step) o.repeat = { ...o.repeat, step: V(o.repeat.step) };
   if (o.shapes) o.shapes = o.shapes.map((c) => scaled(c, s));
@@ -275,7 +277,7 @@ export function resolveBuild(build) {
     if (n.of) {
       const got = find(n.of, part);
       if (!got || trail.includes(n.of)) say(`${n.name}: there's no library asset named "${n.of}" for it to go with.`);
-      else { const host = asset(got[0], got[1], [...trail, n.of]); of = { asset: got[0].asset, set: fullSettings(assetOf(got[0].asset), got[0].set), size: host.size }; if (!n.on) m = mul(host.m, own(n)); }
+      else { const host = asset(got[0], got[1], [...trail, n.of]); of = { asset: got[0].asset, set: fullSettings(assetOf(got[0].asset), got[0].set), size: host.size, others: build.parts.flatMap((p) => p.shapes).filter((q) => q !== n && q.asset === n.asset && q.of === n.of).map((q) => q.set || {}) }; if (!n.on) m = mul(host.m, own(n)); }
     }
     const op = n.op || a.op || 'add', key = JSON.stringify([n.asset, n.set || 0, s, size, of, op]);
     let out = made.get(key);
@@ -315,6 +317,16 @@ export function resolveBuild(build) {
 const uses = (n) => n.shape === 'asset' || Boolean(n.shapes?.some(uses));
 
 // A node in world space: {op, k, box: [min, max], copies: [{inv, f (prim) | list (group)}]}.
+// A layer's folds set on its surface: each point of their paths moved to the nearest place on it.
+function seated(relief, list, g, m, inv) {
+  const f = (x, y, z) => fold(list, x, y, z, Infinity) - g;
+  return relief.map((r) => (r.kind !== 'folds' ? r : { ...r, paths: r.paths.map((p) => p.map(([x, y, z, w]) => {
+    let q = apply(m, x, y, z);
+    for (let i = 0; i < 4; i++) { const d = gradient(f, ...q, 0.05, Infinity); if (!Number.isFinite(d) || Math.abs(d) < 0.03) break; const s = Math.max(-3, Math.min(3, d)); q = q.map((v, a) => v - s * G[a]); }
+    return [...apply(inv, ...q), w];
+  })) }));
+}
+let gridCell = 0; // the grid a part is being made on: grain finer than it is left out
 function compile(n, parent) {
   const out = { op: n.op || 'add', k: n.blend || 0, copies: [], box: [[Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]] };
   for (const c of copiesOf(n)) {
@@ -324,8 +336,9 @@ function compile(n, parent) {
       const list = n.shapes.map((ch) => compile(ch, m));
       const g = n.grow || 0; // the whole group that much fatter: a layer over it
       copy = { list, grow: g };
+      if (n.relief) { const i = invert(m), R = reliefOf(gridCell ? seated(n.relief, list, g, m, i) : n.relief, gridCell); copy.relief = { most: R.most, f: (x, y, z) => R.f(...apply(i, x, y, z)) }; }
       lb = null;
-      for (const ch of list) if (ch.op === 'add') grow(out.box, [ch.box[0].map((v) => v - g), ch.box[1].map((v) => v + g)]);
+      for (const ch of list) if (ch.op === 'add') grow(out.box, [ch.box[0].map((v) => v - g - (copy.relief?.most || 0)), ch.box[1].map((v) => v + g + (copy.relief?.most || 0))]);
     } else {
       const [f, local] = primitive(n);
       copy = { inv: invert(m), f };
@@ -582,7 +595,11 @@ function nodeD(n, x, y, z, far, need = Infinity) {
   let d = Infinity;
   for (const c of n.copies) {
     if (c.f) { const m = c.inv; d = Math.min(d, c.f(m[0] * x + m[1] * y + m[2] * z + m[3], m[4] * x + m[5] * y + m[6] * z + m[7], m[8] * x + m[9] * y + m[10] * z + m[11], need)); }
-    else d = Math.min(d, fold(c.list, x, y, z, far + c.grow) - c.grow);
+    else {
+      let v = fold(c.list, x, y, z, far + c.grow + (c.relief?.most || 0)) - c.grow;
+      if (c.relief) v -= v < 3 * c.relief.most + 0.3 ? c.relief.f(x, y, z) : c.relief.most;
+      d = Math.min(d, v);
+    }
   }
   return d;
 }
@@ -603,12 +620,15 @@ export function cellFor(build, detail = build.detail) {
   const longest = Math.max(1, ...boxes.map(side), boxes.length > 1 ? Math.cbrt(bulk) : 0);
   return Math.min(2, Math.max(least(detail), longest / (DETAIL[detail] || DETAIL.normal)));
 }
+const grainIn = (list) => list.reduce((m, n) => Math.min(m, n.relief ? grainOf(n.relief) : Infinity, n.shapes ? grainIn(n.shapes) : Infinity), Infinity);
 const faceIn = (list) => list.reduce((m, n) => { const v = n.shape === 'face' ? n.size : n.shapes ? faceIn(n.shapes) : 0; return v && (!m || v < m) ? v : m; }, 0);
 // A part's own cell: the build's, or finer when it asks (its longest side over its own detail's cells; coarser grids
 // than normal, the first look's, keep the same share).
 export function cellOf(part, cell, detail) {
   const face = faceIn(part.shapes); // a head keeps enough of a grid for its face, whatever it's on
   if (face) cell = Math.min(cell, Math.max(least(detail), face / ({ preview: 26, draft: 42, normal: 68, fine: 100 }[detail] || 68)));
+  const grain = grainIn(part.shapes); // and so does what cloth and leather are made of, when it's for printing
+  if (grain < Infinity && (detail === 'normal' || detail === 'fine')) cell = Math.min(cell, Math.max(least(detail), grain / (detail === 'fine' ? 4 : 3)));
   if (!part.detail) return cell;
   const b = boxOf(part.shapes.map((n) => compile(n, I))), longest = Math.max(1, b[1][0] - b[0][0], b[1][1] - b[0][1], b[1][2] - b[0][2]);
   const own = longest / DETAIL[part.detail] * Math.max(1, DETAIL.normal / (DETAIL[detail] || DETAIL.normal));
@@ -638,8 +658,8 @@ function nearby(list, cell) {
           if (boxDist(n.box, cx, cy, cz) >= most + n.k) return [];
           // Its copies one by one, and what's inside a group by the same rule.
           const copies = n.copies.flatMap((c) => {
-            const d = c.f ? c.f(...apply(c.inv, cx, cy, cz), Infinity) : fold(c.list, cx, cy, cz, Infinity) - c.grow;
-            return d < most + n.k ? [c.f ? c : { list: short(c.list, most + c.grow), grow: c.grow }] : [];
+            const d = c.f ? c.f(...apply(c.inv, cx, cy, cz), Infinity) : fold(c.list, cx, cy, cz, Infinity) - c.grow - (c.relief?.most || 0);
+            return d < most + n.k ? [c.f ? c : { list: short(c.list, most + c.grow + (c.relief?.most || 0)), grow: c.grow, relief: c.relief }] : [];
           });
           return copies.length ? [{ ...n, copies }] : [];
         });
@@ -688,7 +708,8 @@ const fills = (list) => list.some((n) => n.filled || n.shape === 'face' || (n.sh
 
 // One part's mesh in its own frame at a cell: {positions, normals (the shapes' own, for shading), notes}.
 export function makePart(part, cell) {
-  const list = part.shapes.map((n) => compile(n, I));
+  gridCell = cell;
+  let list; try { list = part.shapes.map((n) => compile(n, I)); } finally { gridCell = 0; }
   // Values past `far` are only bounds; a later blend wider than the gap would carry that to the surface.
   const f = nearby(list, cell), tol = Math.max(0.006, Math.min(0.03, cell * (part.detail === 'fine' ? 0.05 : 0.12)));
   const positions = settle(simplify(sharpen(swept(surface(f, boxOf(list), cell), cell, fills(part.shapes)), f, cell), tol, f, 4 * cell), f, cell, tol);

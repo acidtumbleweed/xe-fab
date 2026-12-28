@@ -7,6 +7,7 @@
 // turned at the joints.
 
 import { apply, move, mul, own, rot } from '../places.js';
+import { armFolds, bootFolds, legFolds, torsoFolds } from './cloth.js';
 
 const FLIP = [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
 const chain = (...m) => m.reduce((a, b) => mul(a, b));
@@ -263,11 +264,11 @@ export function bodyShapes(set) {
   return { shapes, anchors: anchorsOf(sk) };
 }
 // A layer over some of the body, open round the neck (and above or below a height of the hips).
-function layer(sk, name, shapes, grow, { neck = 1, above = null, below = null, blend = 0 } = {}) {
+function layer(sk, name, shapes, grow, { neck = 1, above = null, below = null, blend = 0, relief = null, edge = 0 } = {}) {
   const { D } = sk, big = D.H * 2, cuts = [];
-  if (neck) cuts.push({ name: 'Neckline', shape: 'group', op: 'cut', m: sk.base, shapes: [{ name: 'Neck', shape: 'capsule', from: [0, -D.hh * 0.05, D.hh * 0.02], to: [0, -D.hh * 0.1, D.hh], r: D.hh * 0.27 * neck, r2: D.hh * 0.42 * neck }] });
-  for (const [z, s] of [[above, -1], [below, 1]]) if (z !== null) cuts.push({ name: 'Edge', shape: 'group', op: 'cut', m: sk.pelvis, shapes: [{ name: 'Edge', shape: 'box', size: [big, big, big], at: [0, 0, z + (s * big) / 2] }] }); // (kept above `above`, below `below`)
-  return { name, shape: 'group', blend, shapes: [{ name, shape: 'group', grow, shapes }, ...cuts] };
+  if (neck) cuts.push({ name: 'Neckline', shape: 'group', op: 'cut', blend: edge, m: sk.base, shapes: [{ name: 'Neck', shape: 'capsule', from: [0, -D.hh * 0.05, D.hh * 0.02], to: [0, -D.hh * 0.1, D.hh], r: D.hh * 0.27 * neck, r2: D.hh * 0.42 * neck }] });
+  for (const [z, s] of [[above, -1], [below, 1]]) if (z !== null) cuts.push({ name: 'Edge', shape: 'group', op: 'cut', blend: edge, m: sk.pelvis, shapes: [{ name: 'Edge', shape: 'box', size: [big, big, big], at: [0, 0, z + (s * big) / 2] }] }); // (kept above `above`, below `below`)
+  return { name, shape: 'group', blend, shapes: [{ name, shape: 'group', grow, ...(relief?.length ? { relief } : {}), shapes }, ...cuts] };
 }
 
 function anchorsOf(sk) {
@@ -284,13 +285,23 @@ function anchorsOf(sk) {
 // ---- Clothes -----------------------------------------------------------------------------------------------------------------
 
 export const CLOTHES = ['t-shirt', 'shirt', 'tunic', 'vest', 'dress', 'robe', 'skirt', 'trousers', 'shorts', 'belt', 'boots', 'tall boots', 'shoes', 'gloves', 'cuffs', 'cloak', 'hood', 'scarf', 'pouch', 'shoulder pads'];
-export function clothesShapes(set, wear, made = null, thickness = null) {
+export function clothesShapes(set, wear, made = null, thickness = null, { folds = 1, texture = 1, woven = false, worn = wear, seed = 1 } = {}) {
   const sk = made?.sk || skeleton(set), F = made?.F || forms(sk), { D } = sk, k = F.k, has = (...n) => n.some((x) => wear.includes(x)), out = [];
   const t = thickness ?? Math.max(D.H < 70 ? 0.34 : 0.5, D.H * 0.0062), limb = (p) => F.limbs.filter((f) => f.part === p), side = (s) => (s > 0 ? 'Left' : 'Right');
   const [hips] = F.trunk;
-  // How far off the skin each garment lies, always the same, so they go over each other in any mix of colours (parts):
-  // shirts 1, trousers 1.6 (a shirt is tucked in), tunics, robes, skirts and vests 2.2, boots and cuffs 2.9, belts 3.5.
-  const top = (long, hem = null, off = 2.2) => out.push(layer(sk, 'Shirt', core(sk, F, set, { arm: long ? 0 : 0.42, fore: long ? 0.1 : 1, thigh: hem === null ? 0.7 : 0.95, shin: 1 }), t * off, { above: hem }));
+  // How far off the skin each garment lies, so they go over each other in any mix of colours (parts): shirts 1, trousers
+  // 1.6 (a shirt is tucked in), tunics, robes, skirts and vests 2.2; boots, cuffs and belts over whatever is worn under
+  // them in any part (worn: everything on this body).
+  const over = (...n) => n.some((x) => worn.includes(x)), gown = over('robe', 'dress', 'tunic'), cuffed = over('cuffs', 'gloves');
+  // What the cloth does on top of that (cloth.js, relief.js): folds up to `deep` t, hems, and what it's made of.
+  const bold = clamp(1.7 - D.H / 110, 1, 1.4), fr = k(0.0155) * bold, one = { width: k(0.02) * bold, depth: t * 0.45, stitch: D.H < 60 ? 0 : k(0.011) };
+  const lay = (paths, deep) => (folds && paths.length ? [{ kind: 'folds', paths, ease: fr * 0.5, r: fr, depth: Math.min(t * deep, fr * 0.62) * folds }] : []);
+  const grain = (kind, size, depth) => (texture && D.H >= 60 ? [{ kind, size, depth: depth * texture }] : []);
+  const cloth = () => (woven ? grain('weave', Math.max(0.6, k(0.0075)), 0.09) : []), hide = () => [...grain('leather', Math.max(1.6, k(0.034)), t * 0.24), ...grain('dents', k(0.055), t * 0.25)];
+  const collar = (neck = 1) => ({ kind: 'collar', m: sk.base, from: [0, -D.hh * 0.05, D.hh * 0.02], to: [0, -D.hh * 0.1, D.hh], r: D.hh * 0.27 * neck, r2: D.hh * 0.42 * neck, ...one });
+  const hemOf = (part, from) => (from >= 1 ? [] : limb(part).map((f) => { const lo = f.rows[0][0], hi = f.rows[f.rows.length - 1][0]; return { kind: 'band', m: flipped(f.m, f.side), z: lerp(lo, hi, from) + one.width * 0.35, reach: k(0.06) * D.limb + 4 * t, ...one }; }));
+  const top = (long, hem = null, off = 2.2) => out.push(layer(sk, 'Shirt', core(sk, F, set, { arm: long ? 0 : 0.42, fore: long ? 0.1 : 1, thigh: hem === null ? 0.7 : 0.95, shin: 1 }), t * off, { above: hem, relief: [
+    ...lay(armFolds(sk, F, flipped, { r: fr, long, from: cuffed ? 0.35 : 0.13, seed }), off < 2 ? 1.2 : 1.6), ...lay(torsoFolds(sk, F, { r: fr, waist: true, seed }), over('vest') ? 0.5 : off < 2 ? 1.1 : 1.25), collar(), ...(long ? (cuffed ? [] : hemOf('fore', 0.1)) : hemOf('arm', 0.42)), ...cloth()] }));
   // Cloth round both legs, from the waist down to a height: wide enough at every level for where the legs are.
   const skirt = (name, drop, flare, m = {}) => {
     const hipZ = sk.pelvis[11], z0 = Math.max(t, hipZ - drop), rows = [], pts = [], up = hipZ + D.waist * 0.72;
@@ -307,29 +318,36 @@ export function clothesShapes(set, wear, made = null, thickness = null) {
       rows.push([z, ...a]); last = a;
     }
     const all = { name, shape: 'loft', round: t * 0.6, sections: rows.map(([z, a, f, b, x, y]) => ({ at: [x, y, z], size: [a, f, b] })) };
-    // Folds, deeper toward the hem.
-    const hem = rows[rows.length - 1], n = 13, folds = D.H < 24 ? [] : [...Array(n)].map((_, i) => { const w = ((i + 0.5) / n) * 2 * Math.PI, pt = (r, d) => [r[4] + Math.cos(w) * (r[1] + d), r[5] + Math.sin(w) * ((Math.sin(w) < 0 ? r[2] : r[3]) + d), r[0]], r = Math.max(0.3, k(0.011)); return { name: 'Fold', shape: 'stroke', r, points: [pt(rows[2], r * 1.05), pt(rows[4], r * 0.62), pt(hem, r * 0.4), [...pt(hem, r * 0.4).slice(0, 2), hem[0] - r * 2]], op: 'cut', blend: r * 0.8 }; });
-    out.push({ name, shape: 'group', blend: k(0.012), ...m, shapes: [all, ...folds] });
+    // Folds from the waist, wider and deeper toward the hem; every third or so starts lower down.
+    let q = 48271 * (seed + 3); const rnd = () => { q = (q * 16807) % 2147483647; return (q & 0xfffffff) / 0x10000000; };
+    const hem = rows[rows.length - 1], n = Math.max(7, Math.round((flare > 0.8 ? 15 : 12) * (D.H < 60 ? 0.7 : 1))), wide = (2 * Math.PI * hem[1]) / n * 0.4, paths = [...Array(n)].map((_, i) => {
+      const w = ((i + 0.55 * rnd()) / n) * 2 * Math.PI, start = rnd() < 0.33 ? 2 : 0, lean = (rnd() - 0.5) * 0.16, R = wide * (0.75 + 0.5 * rnd());
+      return rows.slice(start).map((r, j, all) => { const u = (j + start) / (rows.length - 1), v = w + lean * u; return [r[4] + Math.cos(v) * r[1], r[5] + Math.sin(v) * (Math.sin(v) < 0 ? r[2] : r[3]), j === all.length - 1 ? r[0] - wide * 0.3 : r[0], R * lerp(j ? 0.38 : 0.2, 1, u ** 0.8)]; });
+    });
+    const drape = folds ? [{ kind: 'folds', paths, ease: wide * 0.5, r: wide, depth: Math.min(wide * 0.62, t * 1.1 + k(0.014) * flare) * folds }] : [];
+    out.push({ name, shape: 'group', blend: k(0.012), ...m, shapes: [{ name, shape: 'group', relief: [...drape, { kind: 'band', m: move([0, 0, 0]), z: z0 + one.width * 0.55, ...one }, ...cloth()], shapes: [all] }, { name: 'Hem', shape: 'box', size: [D.H * 3, D.H * 3, D.H], at: [0, 0, z0 - D.H / 2], op: 'cut', blend: t * 0.5 }] });
   };
   if (has('robe')) { top(true); skirt('Robe', sk.pelvis[11] - k(0.02), 1.1); }
   else if (has('dress')) { top(false); skirt('Dress', D.thigh * 1.15, 1.5); }
   else if (has('tunic')) { top(true); skirt('Tunic', D.thigh * 0.62, 0.55); }
   else if (has('shirt')) { top(true, -k(0.012), 1); }
   else if (has('t-shirt')) { top(false, -k(0.012), 1); }
-  if (has('vest')) out.push({ name: 'Vest', shape: 'group', shapes: [layer(sk, 'Vest', core(sk, F, set, { arm: 1, fore: 1, thigh: 0.97, shin: 1 }), t * (has('robe', 'dress', 'tunic') ? 2.8 : 2.2), { neck: 1.12, above: k(0.02) }),
+  if (has('vest')) out.push({ name: 'Vest', shape: 'group', shapes: [layer(sk, 'Vest', core(sk, F, set, { arm: 1, fore: 1, thigh: 0.97, shin: 1 }), t * (has('robe', 'dress', 'tunic') ? 2.8 : 2.2), { neck: 1.12, above: k(0.02), relief: [...lay(torsoFolds(sk, F, { r: fr, waist: has('belt'), seed: seed + 1 }), 0.55), collar(1.12), ...(texture ? hide() : [])] }),
     { name: 'Vest opening', shape: 'group', op: 'cut', m: sk.chest, shapes: [{ name: 'Opening', shape: 'extrude', outline: [[-k(0.012), -k(0.2)], [k(0.012), -k(0.2)], [k(0.03), D.chest * 1.3], [-k(0.03), D.chest * 1.3]], h: k(0.2), turn: [90, 0, 0], at: [0, -k(0.12), 0] }] }] });
   if (has('skirt')) skirt('Skirt', D.thigh * 0.95, 1.2);
   const tall = has('tall boots') ? 0.9 : has('boots') ? 0.52 : 0;
-  if (has('trousers', 'shorts')) out.push(layer(sk, 'Trousers', core(sk, F, set, { arm: 1, fore: 1, thigh: has('trousers') ? 0 : 0.36, shin: has('trousers') ? Math.max(0.06, tall - 0.2) : 1 }), t * 1.6, { neck: 0, below: D.waist * 0.8 }));
+  if (has('trousers', 'shorts')) out.push(layer(sk, 'Trousers', core(sk, F, set, { arm: 1, fore: 1, thigh: has('trousers') ? 0 : 0.36, shin: has('trousers') ? Math.max(0.06, (over('tall boots') ? 0.9 : over('boots') ? 0.52 : 0) - 0.2) : 1 }), t * 1.6, { neck: 0, below: D.waist * 0.8, relief: [...lay(legFolds(sk, F, flipped, { r: fr * 1.1, long: has('trousers'), stop: Math.max(0.06, over('tall boots') ? 0.9 : over('boots') ? 0.52 : 0), seed }), gown ? 0.55 : 1.4), ...(has('trousers') ? (over('boots', 'tall boots') ? [] : hemOf('shin', 0.06)) : hemOf('thigh', 0.36)), ...cloth()] }));
   if (has('boots', 'tall boots', 'shoes')) {
-    const high = tall;
-    for (const g of sk.legs) { out.push(at(flipped(g.foot, g.side), { name: `${side(g.side)} shoe`, shape: 'group', shapes: footShapes(D.foot, D.ankle, { bare: false, t: t * 2, thin: D.thin, ankle: F.R(0.0172) }) })); }
-    if (high) for (const f of limb('shin')) { out.push(loft(f, { grow: t * 2.6, name: 'Boot', from: 0, to: high, round: t * 0.6, blend: k(0.01) }), loft(f, { grow: t * 3.6, name: 'Boot cuff', from: high - 0.1, to: high, round: t * 0.8 })); }
+    const high = tall, all = [];
+    for (const g of sk.legs) all.push(at(flipped(g.foot, g.side), { name: `${side(g.side)} shoe`, shape: 'group', shapes: footShapes(D.foot, D.ankle, { bare: false, t: t * 2, thin: D.thin, ankle: F.R(0.0172) }) }));
+    if (high) for (const f of limb('shin')) all.push(loft(f, { grow: t * 2.6, name: 'Boot', from: 0, to: high, round: t * 0.6, blend: k(0.01) }), loft(f, { grow: t * 3.3, name: 'Boot cuff', from: high - 0.1, to: high, round: t * 0.7, blend: t * 0.3 }));
+    out.push({ name: 'Boots', shape: 'group', relief: [...(high ? lay(bootFolds(sk, F, flipped, { r: fr * 0.9, high, seed }), 0.8) : []), ...hide()], shapes: all });
   }
-  if (has('gloves', 'cuffs')) for (const f of limb('fore')) out.push(loft(f, { grow: t * 2.9, name: has('gloves') ? 'Glove' : 'Cuff', from: 0, to: has('gloves') ? 0.42 : 0.3, round: t * 0.7 }), loft(f, { grow: t * 3.7, name: 'Cuff edge', from: has('gloves') ? 0.36 : 0.24, to: has('gloves') ? 0.44 : 0.32, round: t * 0.7 }));
+  const cg = gown ? 2.9 : 2.1;
+  if (has('gloves', 'cuffs')) out.push({ name: 'Cuffs', shape: 'group', relief: hide(), shapes: limb('fore').flatMap((f) => [loft(f, { grow: t * cg, name: has('gloves') ? 'Glove' : 'Cuff', from: 0, to: has('gloves') ? 0.42 : 0.3, round: t * 0.7 }), loft(f, { grow: t * (cg + 0.8), name: 'Cuff edge', from: has('gloves') ? 0.36 : 0.24, to: has('gloves') ? 0.44 : 0.32, round: t * 0.7 })]) });
   if (has('belt', 'pouch')) {
-    const g = t * 3.5;
-    out.push(layer(sk, 'Belt', core(sk, F, set, { arm: 1, fore: 1, thigh: 1, shin: 1 }), g, { neck: 0, above: D.waist * 0.4, below: D.waist * 0.7 }), at(sk.pelvis, { name: 'Buckle', shape: 'group', shapes: [{ name: 'Buckle', shape: 'box', size: [k(0.04), g * 2, k(0.034)], round: t * 0.5, at: [0, -F.F(0.05) - F.belly * 0.95 - g * 0.95, D.waist * 0.56] }, { name: 'Buckle window', shape: 'box', size: [k(0.021), g * 4, k(0.016)], at: [0, -F.F(0.05) - F.belly - g * 1.9 - k(0.003), D.waist * 0.56], op: 'cut' }] }));
+    const g = t * (gown || over('skirt', 'vest') ? 3.5 : 2.6);
+    out.push(layer(sk, 'Belt', core(sk, F, set, { arm: 1, fore: 1, thigh: 1, shin: 1 }), g, { neck: 0, above: D.waist * 0.4, below: D.waist * 0.7, edge: t * 1.6, relief: [...hide(), ...[0.42, 0.68].map((q) => ({ kind: 'band', m: sk.pelvis, z: D.waist * q, width: k(0.007), depth: t * 0.4 }))] }), at(sk.pelvis, { name: 'Buckle', shape: 'group', shapes: [{ name: 'Buckle', shape: 'box', size: [k(0.04), g * 2, k(0.034)], round: t * 0.5, at: [0, -F.F(0.05) - F.belly * 0.95 - g * 0.95, D.waist * 0.56] }, { name: 'Buckle window', shape: 'box', size: [k(0.021), g * 4, k(0.016)], at: [0, -F.F(0.05) - F.belly - g * 1.9 - k(0.003), D.waist * 0.56], op: 'cut' }] }));
     if (has('pouch')) out.push(at(sk.pelvis, { name: 'Pouch', shape: 'group', shapes: [{ name: 'Bag', shape: 'box', size: [k(0.034), k(0.056), k(0.056)], round: k(0.012), at: [F.hips * 0.98 + g, -k(0.008), D.waist * 0.26] }, { name: 'Flap', shape: 'box', size: [k(0.041), k(0.062), k(0.026)], round: k(0.009), at: [F.hips * 0.98 + g, -k(0.008), D.waist * 0.42] }] }));
   }
   if (has('scarf')) out.push(at(sk.base, { name: 'Scarf', shape: 'group', shapes: [{ name: 'Wrap', shape: 'torus', R: D.hh * 0.24, r: D.hh * 0.085, at: [0, -D.hh * 0.03, D.hh * 0.03], turn: [10, 4, 0] }, { name: 'Wrap', shape: 'torus', R: D.hh * 0.22, r: D.hh * 0.08, at: [0, -D.hh * 0.02, D.hh * 0.12], turn: [6, -5, 0], blend: D.hh * 0.02 }] }));

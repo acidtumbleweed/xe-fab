@@ -12,7 +12,7 @@
 //   make gives plain shapes (sculpt.js) in millimetres in the asset's own frame, and anchors {name: {m | at, turn, size}}.
 //   joins: its shapes go into the list one by one (an eye's socket cuts the face it's put on); without it they're made
 //   first and go in as one (a nut keeps its hole to itself). op: what it does unless the recipe says ("cut": a hole).
-//   ctx: {of: the settings of the asset it follows, size: the anchor's}.
+//   ctx: {of: the asset it follows {asset, set, size, others: the settings of the others of its kind that follow it}, size: the anchor's}.
 // A setting:    {about, choice: {name: anything}, default, mix?: true} (mix: styles are sets of numbers, so
 //                 "round 0.6 + square 0.4" is one too), {about, number: [least, most], default, unit?}, {about, flag: true, default},
 //                 {about, amounts: {name: ...}} (numbers from -1 to 1 by name)

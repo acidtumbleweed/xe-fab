@@ -82,8 +82,8 @@ export const people = {
     },
     {
       id: 'clothes', name: 'Clothes', group: 'Clothes', joins: true, of: 'body', about: 'clothes made on a body in its pose: a layer a little outside its skin.',
-      settings: { wear: { about: 'any that go together', list: CLOTHES, default: ['tunic', 'belt', 'boots'] }, thick: { about: 'how far they stand off the skin; set by the height', number: [0.2, 6], default: null, unit: 'mm' } },
-      make: (p, ctx) => ({ shapes: ctx.of?.asset === 'people/body' ? clothesShapes(ctx.of.set, p.wear, null, p.thick) : [], notes: ctx.of?.asset === 'people/body' ? [] : ['clothes go "of" a people/body.'] }),
+      settings: { wear: { about: 'any that go together', list: CLOTHES, default: ['tunic', 'belt', 'boots'] }, thick: { about: 'how far they stand off the skin; set by the height', number: [0.2, 6], default: null, unit: 'mm' }, folds: { about: 'how deep the cloth folds: 0 smooth, 1 natural', number: [0, 2], default: 1 }, fabric: { about: 'woven: threads you can see, for figures of 100 mm and up (slower to make)', choice: ['plain', 'woven'], default: 'plain' }, texture: { about: 'leather grain and threads: 0 none', number: [0, 2], default: 1 }, seed: { about: 'other folds of the same clothes', number: [1, 99], default: 1 } },
+      make: (p, ctx) => ({ shapes: ctx.of?.asset === 'people/body' ? clothesShapes(ctx.of.set, p.wear, null, p.thick, { folds: p.folds, texture: p.texture, woven: p.fabric === 'woven', worn: [...p.wear, ...ctx.of.others.flatMap((q) => q.wear || [])], seed: Math.round(p.seed) }) : [], notes: ctx.of?.asset === 'people/body' ? [] : ['clothes go "of" a people/body.'] }),
     },
     {
       id: 'hand', name: 'Hand', group: 'Hands and feet', about: 'a left hand hanging from its wrist at 0, palm toward -x, thumb toward -y (mirror it for a right one).', anchors: ['grip', 'palm'],
