@@ -177,27 +177,48 @@ export function strands(paths, k) {
   build(0, n);
   const B = Float32Array.from(box.flat()), C = Float32Array.from(order.flatMap((i) => S[i])), stack = new Int32Array(64), sd = new Float64Array(64);
   const boxD = (q, x, y, z) => { const o = q * 6, dx = max(B[o] - x, 0, x - B[o + 3]), dy = max(B[o + 1] - y, 0, y - B[o + 4]), dz = max(B[o + 2] - z, 0, z - B[o + 5]); return sqrt(dx * dx + dy * dy + dz * dz); };
-  return {
-    box: [box[0].slice(0, 3).map((v) => v - k), box[0].slice(3).map((v) => v + k)],
-    f(x, y, z, need = Infinity) {
-      let d1 = Infinity, d2 = Infinity, own = -1, s = 1; stack[0] = 0; sd[0] = boxD(0, x, y, z);
-      if (sd[0] > need + k) return sd[0];
-      while (s) {
-        const q = stack[--s];
-        if (sd[s] > min(d2, d1 + k)) continue;
-        if (kid[q] < 0) {
-          for (let i = -kid[q] - 1; i < last[q]; i++) {
-            const o = i * 9, ex = C[o + 4] - C[o], ey = C[o + 5] - C[o + 1], ez = C[o + 6] - C[o + 2], px = x - C[o], py = y - C[o + 1], pz = z - C[o + 2], t = max(0, min(1, (px * ex + py * ey + pz * ez) / (ex * ex + ey * ey + ez * ez || 1))), dx = px - t * ex, dy = py - t * ey, dz = pz - t * ez;
-            const d = sqrt(dx * dx + dy * dy + dz * dz) - C[o + 3] - t * (C[o + 7] - C[o + 3]), l = C[o + 8];
-            if (l === own) { if (d < d1) d1 = d; } else if (d < d1) { d2 = d1; d1 = d; own = l; } else if (d < d2) d2 = d;
-          }
-          continue;
+  const piece = (i, x, y, z) => { const o = i * 9, ex = C[o + 4] - C[o], ey = C[o + 5] - C[o + 1], ez = C[o + 6] - C[o + 2], px = x - C[o], py = y - C[o + 1], pz = z - C[o + 2], t = max(0, min(1, (px * ex + py * ey + pz * ez) / (ex * ex + ey * ey + ez * ez || 1))), dx = px - t * ex, dy = py - t * ey, dz = pz - t * ez; return sqrt(dx * dx + dy * dy + dz * dz) - C[o + 3] - t * (C[o + 7] - C[o + 3]); };
+  let i1 = 0, i2 = 0;
+  const f = (x, y, z, need = Infinity) => {
+    let d1 = Infinity, d2 = Infinity, own = -1, s = 1; stack[0] = 0; sd[0] = boxD(0, x, y, z);
+    if (sd[0] > need + k) return sd[0];
+    let a1 = 0, a2 = -1;
+    // The two strands nearest the last point asked are most likely it again: nothing further than them matters.
+    const u1 = piece(i1, x, y, z), u2 = piece(i2, x, y, z), most = max(0, min(C[i1 * 9 + 8] === C[i2 * 9 + 8] ? Infinity : max(u1, u2), min(u1, u2) + k)) + 1e-9; // (inside one, a box says 0)
+    while (s) {
+      const q = stack[--s];
+      if (sd[s] > most || sd[s] > max(0, min(d2, d1 + k))) continue;
+      if (kid[q] < 0) {
+        for (let i = -kid[q] - 1; i < last[q]; i++) {
+          const o = i * 9, ex = C[o + 4] - C[o], ey = C[o + 5] - C[o + 1], ez = C[o + 6] - C[o + 2], px = x - C[o], py = y - C[o + 1], pz = z - C[o + 2], t = max(0, min(1, (px * ex + py * ey + pz * ez) / (ex * ex + ey * ey + ez * ez || 1))), dx = px - t * ex, dy = py - t * ey, dz = pz - t * ez;
+          const d = sqrt(dx * dx + dy * dy + dz * dz) - C[o + 3] - t * (C[o + 7] - C[o + 3]), l = C[o + 8];
+          if (l === own) { if (d < d1) { d1 = d; a1 = i; } } else if (d < d1) { d2 = d1; a2 = a1; d1 = d; a1 = i; own = l; } else if (d < d2) { d2 = d; a2 = i; }
         }
-        const a = q + 1, b = kid[q], da = boxD(a, x, y, z), db = boxD(b, x, y, z);
-        if (da < db) { stack[s] = b; sd[s++] = db; stack[s] = a; sd[s++] = da; } else { stack[s] = a; sd[s++] = da; stack[s] = b; sd[s++] = db; }
+        continue;
+      }
+      const a = q + 1, b = kid[q], da = boxD(a, x, y, z), db = boxD(b, x, y, z);
+      if (da < db) { stack[s] = b; sd[s++] = db; stack[s] = a; sd[s++] = da; } else { stack[s] = a; sd[s++] = da; stack[s] = b; sd[s++] = db; }
+    }
+    i1 = a1; i2 = a2 < 0 ? a1 : a2;
+    if (d2 - d1 >= k) return d1;
+    const h = (k - (d2 - d1)) / k; return d1 - h * h * k * 0.25;
+  };
+  // The same values within r of a point (r a little more than that, as they may change a little faster), from only the
+  // pieces that can matter there: a piece counts when it is no further than the nearest and k.
+  f.within = (x, y, z, r) => {
+    const near = f(x, y, z), most = near + k * 1.25 + 2 * r, L = [], todo = [0];
+    while (todo.length) { const q = todo.pop(); if (boxD(q, x, y, z) > most) continue; if (kid[q] >= 0) { todo.push(q + 1, kid[q]); continue; } for (let i = -kid[q] - 1; i < last[q]; i++) { if (L.length === 40) return f; L.push(i); } }
+    const c = Float64Array.from(L.flatMap((i) => [...C.subarray(i * 9, i * 9 + 9)])), m = c.length;
+    return (x, y, z) => {
+      let d1 = Infinity, d2 = Infinity, own = -1;
+      for (let o = 0; o < m; o += 9) {
+        const ex = c[o + 4] - c[o], ey = c[o + 5] - c[o + 1], ez = c[o + 6] - c[o + 2], px = x - c[o], py = y - c[o + 1], pz = z - c[o + 2], t = max(0, min(1, (px * ex + py * ey + pz * ez) / (ex * ex + ey * ey + ez * ez || 1))), dx = px - t * ex, dy = py - t * ey, dz = pz - t * ez;
+        const d = sqrt(dx * dx + dy * dy + dz * dz) - c[o + 3] - t * (c[o + 7] - c[o + 3]), l = c[o + 8];
+        if (l === own) { if (d < d1) d1 = d; } else if (d < d1) { d2 = d1; d1 = d; own = l; } else if (d < d2) d2 = d;
       }
       if (d2 - d1 >= k) return d1;
       const h = (k - (d2 - d1)) / k; return d1 - h * h * k * 0.25;
-    },
+    };
   };
+  return { box: [box[0].slice(0, 3).map((v) => v - k), box[0].slice(3).map((v) => v + k)], f };
 }

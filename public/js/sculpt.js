@@ -257,33 +257,33 @@ export function resolveBuild(build) {
 
   // Where a node goes (its anchor, at and turn), and its anchor's size.
   function place(n, part, trail) {
-    let base = I, size = null;
+    let ground = null, base = I, size = null;
     if (n.on) {
       const cut = n.on.lastIndexOf('/'), name = n.on.slice(0, cut), anchor = n.on.slice(cut + 1), got = find(name, part);
       if (!got || trail.includes(name)) say(`${n.name}: there's no library asset named "${name}" to go on.`);
       else {
         const host = asset(got[0], got[1], [...trail, name]), a = host.anchors[anchor] || host.anchors[Object.keys(host.anchors).find((k) => k.toLowerCase() === anchor.toLowerCase())];
         if (!a) say(`${n.name}: ${name} has no anchor "${anchor}" (${Object.keys(host.anchors).join(', ') || 'none'}).`);
-        else { base = mul(host.m, a.m || own(a)); size = a.size ?? null; }
+        else { base = mul(host.m, a.m || own(a)); size = a.size ?? null; ground = a.ground ?? null; }
       }
     }
-    return { m: mul(base, own(n)), size };
+    return { m: mul(base, own(n)), size, ground };
   }
 
   function asset(n, part, trail = [n.name]) {
     if (ready.has(n)) return ready.get(n);
     const a = assetOf(n.asset), s = n.scale || 1;
-    let { m, size } = place(n, part, trail), of = null;
+    let { m, size, ground } = place(n, part, trail), of = null;
     if (n.of) {
       const got = find(n.of, part);
       if (!got || trail.includes(n.of)) say(`${n.name}: there's no library asset named "${n.of}" for it to go with.`);
-      else { const host = asset(got[0], got[1], [...trail, n.of]); of = { asset: got[0].asset, set: fullSettings(assetOf(got[0].asset), got[0].set), size: host.size, others: build.parts.flatMap((p) => p.shapes).filter((q) => q !== n && q.asset === n.asset && q.of === n.of).map((q) => q.set || {}) }; if (!n.on) m = mul(host.m, own(n)); }
+      else { const host = asset(got[0], got[1], [...trail, n.of]); of = { asset: got[0].asset, set: fullSettings(assetOf(got[0].asset), got[0].set), size: host.size, others: build.parts.flatMap((p) => p.shapes).filter((q) => q !== n && q.asset === n.asset && q.of === n.of).map((q) => q.set || {}), along: build.parts.flatMap((p) => p.shapes).filter((q) => q.of === n.of && q.asset !== n.asset && assetOf(q.asset)).map((q) => ({ asset: q.asset, set: fullSettings(assetOf(q.asset), q.set) })) }; if (!n.on) m = mul(host.m, own(n)); }
     }
-    const op = n.op || a.op || 'add', key = JSON.stringify([n.asset, n.set || 0, s, size, of, op]);
+    const op = n.op || a.op || 'add', key = JSON.stringify([n.asset, n.set || 0, s, size, ground, of, op]);
     let out = made.get(key);
     if (!out) {
-      const got = a.of && !of ? { shapes: [] } : a.make(fullSettings(a, n.set), { of, size: size === null ? null : size / s, op });
-      const anchors = Object.fromEntries(Object.entries(got.anchors || {}).map(([k, v]) => { const q = own(v); return [k, { m: q.map((c, i) => (i % 4 === 3 ? c * s : c)), size: v.size === undefined ? null : v.size * s }]; }));
+      const got = a.of && !of ? { shapes: [] } : a.make(fullSettings(a, n.set), { of, size: size === null ? null : size / s, ground: ground === null ? null : ground / s, op });
+      const anchors = Object.fromEntries(Object.entries(got.anchors || {}).map(([k, v]) => { const q = own(v); return [k, { m: q.map((c, i) => (i % 4 === 3 ? c * s : c)), size: v.size === undefined ? null : v.size * s, ground: v.ground === undefined ? null : v.ground * s }]; }));
       out = { shapes: got.shapes.map((q) => scaled(whole(q), s)), anchors, notes: got.notes || [] };
     }
     made.delete(key); made.set(key, out);
@@ -378,6 +378,17 @@ const extrudeD = (d2, z, hh) => { const wx = d2, wy = Math.abs(z) - hh; return M
 
 // The true distance to an ellipsoid with half sides a, b, c (or an ellipse, with z = 0 and c = 0): the closest point is
 // (a²x / (t + a²), ...) for the root t of a falling, convex function, found by Newton from its low side, never past it.
+function oval2(x, y, a, b) { // (the same sums with z = 0 and c = 0: most of a figure's time)
+  const a2 = a * a, b2 = b * b, X = Math.max(Math.abs(x), 1e-7) * a, Y = Math.max(Math.abs(y), 1e-7) * b;
+  let t = Math.max(X - a2, Y - b2, Math.sqrt(X * X + Y * Y) - Math.max(a2, b2));
+  for (let i = 0; i < 16; i++) {
+    const ta = t + a2, tb = t + b2, p = X / ta, q = Y / tb, step = (p * p + q * q - 1) / (2 * (p * p / ta + q * q / tb));
+    t += step;
+    if (step <= 1e-7 * a) break;
+  }
+  const p = X / (a * (t + a2)), q = Y / (b * (t + b2));
+  return t * Math.sqrt(p * p + q * q);
+}
 function oval(x, y, z, a, b, c) {
   const a2 = a * a, b2 = b * b, c2 = c * c, flat = c === 0;
   const X = Math.max(Math.abs(x), 1e-7) * a, Y = Math.max(Math.abs(y), 1e-7) * b, Z = flat ? 0 : Math.max(Math.abs(z), 1e-7) * c;
@@ -415,8 +426,8 @@ function loft(n) {
   };
   const flat = (x, y, z) => {
     level(z);
-    const px = x - E[4], py = y - E[5], a = E[1], b = py < 0 ? E[2] : E[3], o = py < 0 ? E[3] : E[2], d = oval(px, py, 0, a, b, 0);
-    return d < 0 && o < b ? Math.max(d, Math.min(0, oval(px, 0, 0, a, o, 0)) - Math.abs(py)) : d;
+    const px = x - E[4], py = y - E[5], a = E[1], b = py < 0 ? E[2] : E[3], o = py < 0 ? E[3] : E[2], d = oval2(px, py, a, b);
+    return d < 0 && o < b ? Math.max(d, Math.min(0, oval2(px, 0, a, o)) - Math.abs(py)) : d;
   };
   // How fast that changes with height: at each of 128 levels, the most round the outline.
   const N = 128, hz = (z1 - z0) / N, slope = new Float64Array(N + 1);
@@ -569,23 +580,26 @@ const boxDist = (b, x, y, z) => len3(Math.max(b[0][0] - x, 0, x - b[1][0]), Math
 // truth but never under `far` (parts far from the point are skipped by their boxes).
 function fold(list, x, y, z, far) {
   let d = Infinity;
-  for (const n of list) {
+  for (let i = 0; i < list.length; i++) {
+    const n = list[i], k = n.k;
+    if (n.op === 'intersect') {
+      if (d >= far) continue;
+      d = -smin(-d, -nodeD(n, x, y, z, far), k);
+      continue;
+    }
+    const lo = n.box[0], hi = n.box[1], bx = x < lo[0] ? lo[0] - x : x > hi[0] ? x - hi[0] : 0, by = y < lo[1] ? lo[1] - y : y > hi[1] ? y - hi[1] : 0, bz = z < lo[2] ? lo[2] - z : z > hi[2] ? z - hi[2] : 0, lb2 = bx * bx + by * by + bz * bz;
     if (n.op === 'add') {
-      const lb = boxDist(n.box, x, y, z);
       // Beyond the blend's reach: no change. Both past `far`: a bound that stays past it (a blend of two values at least
       // far and far + k apart never comes under far). Never skip only because the box is far: a wide blend reaches in.
-      if (lb >= d + n.k) continue;
-      if (d >= far && lb >= far + n.k) { d = Math.max(far, Math.min(d, lb) - n.k / 4); continue; }
-      d = smin(d, nodeD(n, x, y, z, far, d + n.k), n.k);
-    } else if (n.op === 'cut') {
-      if (d >= far) continue;
-      // The box only bounds the cut from outside it (inside, the cut may be deep): skip only when outside and far.
-      const lb = boxDist(n.box, x, y, z);
-      if (lb > 0 && lb >= -d + n.k) continue;
-      d = -smin(-d, nodeD(n, x, y, z, far, n.k - d), n.k);
+      const need = d + k;
+      if (lb2 > 0 && (need <= 0 || lb2 >= need * need)) continue; // (inside its box it may be deeper than what's there: cuts and layers go by that)
+      if (d >= far && lb2 >= (far + k) * (far + k)) { d = Math.max(far, Math.min(d, Math.sqrt(lb2)) - k / 4); continue; }
+      d = smin(d, nodeD(n, x, y, z, far, need), k);
     } else {
       if (d >= far) continue;
-      d = -smin(-d, -nodeD(n, x, y, z, far), n.k);
+      // The box only bounds the cut from outside it (inside, the cut may be deep): skip only when outside and far.
+      if (lb2 > 0 && (k <= d || lb2 >= (k - d) * (k - d))) continue;
+      d = -smin(-d, nodeD(n, x, y, z, far, k - d), k);
     }
   }
   return d;
@@ -593,7 +607,9 @@ function fold(list, x, y, z, far) {
 // (A distance of `need` or more changes nothing: a shape may then stop short and say `need`.)
 function nodeD(n, x, y, z, far, need = Infinity) {
   let d = Infinity;
-  for (const c of n.copies) {
+  const list = n.copies;
+  for (let i = 0; i < list.length; i++) {
+    const c = list[i];
     if (c.f) { const m = c.inv; d = Math.min(d, c.f(m[0] * x + m[1] * y + m[2] * z + m[3], m[4] * x + m[5] * y + m[6] * z + m[7], m[8] * x + m[9] * y + m[10] * z + m[11], need)); }
     else {
       let v = fold(c.list, x, y, z, far + c.grow + (c.relief?.most || 0)) - c.grow;
@@ -643,33 +659,53 @@ function boxOf(list) {
 }
 
 // The list's distance for meshing at a cell: (x, y, z, far) → fold's, with only the shapes that can matter there. Space
-// is taken in blocks of 6 cells; a shape further from a block's middle than its corners, the 4 cells the mesher asks
-// about and the blends reach can't change a value it will use, so each block keeps a short list.
+// is taken in blocks of 6 cells (their lists made from those of blocks 4 times as big). Left out of a block's list: a
+// shape further from its middle than its corners, the 4 cells the mesher asks about and the blends reach; and one that
+// changes nothing anywhere in it, going by the values at its middle and how fast they can change (STEEP: a loft's or a
+// relief's field can be a little steeper than a distance).
+const STEEP = 1.3;
 function nearby(list, cell) {
-  const K = widest(list), size = 6 * cell, reach = 4 * cell, corner = (size * Math.sqrt(3)) / 2, blocks = new Map();
-  let lastKey = NaN, last = list;
+  const K = widest(list), size = 6 * cell, reach = 4 * cell, small = new Map(), big = new Map();
+  const short = (all, cx, cy, cz, most, slack) => {
+    const out = [];
+    let d = Infinity; // the list's value so far, at the middle
+    for (const n of all) {
+      const add = n.op === 'add';
+      if (n.op !== 'intersect' && boxDist(n.box, cx, cy, cz) >= most + n.k) continue;
+      let v = Infinity;
+      const copies = [];
+      for (const c of n.copies) {
+        const rise = c.relief?.most || 0;
+        let q;
+        if (c.f) q = c.f(...apply(c.inv, cx, cy, cz), Infinity);
+        else { q = fold(c.list, cx, cy, cz, Infinity) - c.grow; if (rise) q -= c.relief.f(cx, cy, cz); }
+        v = Math.min(v, q);
+        if (n.op !== 'intersect' && q - rise >= most + n.k) continue;
+        copies.push([c, q, rise]);
+      }
+      if (!copies.length) continue;
+      const far = add ? d + n.k : n.op === 'cut' ? n.k - d : Infinity;
+      if (n.op === 'intersect' ? v + 2 * slack + n.k <= d && d < Infinity : v - 2 * slack >= far) continue;
+      out.push({ ...n, copies: copies.filter(([, q]) => n.op === 'intersect' || copies.length === 1 || q - 2 * slack < v).map(([c, , rise]) => {
+        if (!c.f) return { list: short(c.list, cx, cy, cz, most + c.grow + rise, slack), grow: c.grow, relief: c.relief };
+        return c.f.within ? { inv: c.inv, f: c.f.within(...apply(c.inv, cx, cy, cz), slack) } : c;
+      }) });
+      d = add ? smin(d, v, n.k) : n.op === 'cut' ? -smin(-d, v, n.k) : -smin(-d, -v, n.k);
+    }
+    return out;
+  };
+  const block = (kept, from, x, y, z, side) => {
+    const i = Math.floor(x / side), j = Math.floor(y / side), k = Math.floor(z / side), key = (i + 1e5) * 4e10 + (j + 1e5) * 2e5 + (k + 1e5);
+    let got = kept.get(key);
+    if (!got) { const corner = (side * Math.sqrt(3)) / 2; kept.set(key, got = short(from(x, y, z), (i + 0.5) * side, (j + 0.5) * side, (k + 0.5) * side, corner + reach + K, corner * STEEP)); }
+    return got;
+  };
+  const wide = (x, y, z) => block(big, () => list, x, y, z, 4 * size);
+  let li = NaN, lj = NaN, lk = NaN, last = list;
   return (x, y, z, far) => {
     if (!(far <= reach)) return fold(list, x, y, z, far + K);
-    const i = Math.floor(x / size), j = Math.floor(y / size), k = Math.floor(z / size), key = (i + 1e5) * 4e10 + (j + 1e5) * 2e5 + (k + 1e5);
-    if (key !== lastKey) {
-      last = blocks.get(key);
-      if (!last) {
-        const cx = (i + 0.5) * size, cy = (j + 0.5) * size, cz = (k + 0.5) * size, most = corner + reach + K;
-        const short = (all, most) => all.flatMap((n) => {
-          if (n.op === 'intersect') return [n];
-          if (boxDist(n.box, cx, cy, cz) >= most + n.k) return [];
-          // Its copies one by one, and what's inside a group by the same rule.
-          const copies = n.copies.flatMap((c) => {
-            const d = c.f ? c.f(...apply(c.inv, cx, cy, cz), Infinity) : fold(c.list, cx, cy, cz, Infinity) - c.grow - (c.relief?.most || 0);
-            return d < most + n.k ? [c.f ? c : { list: short(c.list, most + c.grow + (c.relief?.most || 0)), grow: c.grow, relief: c.relief }] : [];
-          });
-          return copies.length ? [{ ...n, copies }] : [];
-        });
-        last = short(list, most);
-        blocks.set(key, last);
-      }
-      lastKey = key;
-    }
+    const i = Math.floor(x / size), j = Math.floor(y / size), k = Math.floor(z / size);
+    if (i !== li || j !== lj || k !== lk) { last = block(small, wide, x, y, z, size); li = i; lj = j; lk = k; }
     const d = fold(last, x, y, z, far + K);
     return d === Infinity ? far + K : d;
   };
@@ -844,15 +880,30 @@ export function surface(f, box, h) {
     return id;
   }
   const corner = new Float64Array(8);
-  for (let bk = 0; bk < nb[2]; bk++) for (let bj = 0; bj < nb[1]; bj++) for (let bi = 0; bi < nb[0]; bi++) {
-    const cx = o[0] + (bi + 0.5) * B * h, cy = o[1] + (bj + 0.5) * B * h, cz = o[2] + (bk + 0.5) * B * h;
-    if (Math.abs(f(cx, cy, cz, 2 * R + far)) > 1.25 * R + h) continue;
-    for (let k = 0; k < S; k++) for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
+  // Blocks of 8 cells the surface may pass through: whole groups of 4 x 4 x 4 are passed over by one look at their middle.
+  const U = 4, R4 = U * R, empty = new Uint8Array(Math.ceil(nb[0] / U) * Math.ceil(nb[1] / U) * Math.ceil(nb[2] / U)), eu = Math.ceil(nb[0] / U), ev = Math.ceil(nb[1] / U);
+  for (let q = 0; q < empty.length; q++) { const i = q % eu, j = Math.floor(q / eu) % ev, k = Math.floor(q / eu / ev); if (Math.abs(f(o[0] + (i + 0.5) * U * B * h, o[1] + (j + 0.5) * U * B * h, o[2] + (k + 0.5) * U * B * h, 2 * R4 + far)) > 1.25 * R4 + h) empty[q] = 1; }
+  // In a block, the same by halves: only corners of cells the surface can touch are measured (the others: their side of it).
+  const known = new Uint8Array(S * S * S);
+  const fill = (i0, j0, k0, m, bi, bj, bk) => {
+    if (m > 2) for (let c = 0, q = m / 2; c < 8; c++) {
+      const i = i0 + (c & 1) * q, j = j0 + ((c >> 1) & 1) * q, k = k0 + ((c >> 2) & 1) * q, v = f(o[0] + (bi * B + i + q / 2) * h, o[1] + (bj * B + j + q / 2) * h, o[2] + (bk * B + k + q / 2) * h, far), r = (q * h * Math.sqrt(3)) / 2;
+      if (Math.abs(v) > 1.25 * r + 0.25 * h) { for (let z = k; z <= k + q; z++) for (let y = j; y <= j + q; y++) for (let x = i; x <= i + q; x++) { const at = x + S * (y + S * z); if (!known[at]) vals[at] = v < 0 ? -far : far; } } else fill(i, j, k, q, bi, bj, bk);
+    } else for (let k = k0; k <= k0 + m; k++) for (let j = j0; j <= j0 + m; j++) for (let i = i0; i <= i0 + m; i++) {
+      const at = i + S * (j + S * k);
+      if (known[at]) continue;
+      known[at] = 1;
       const gi = bi * B + i, gj = bj * B + j, gk = bk * B + k;
       let v = gi < n[0] && gj < n[1] && gk < n[2] ? f(o[0] + gi * h, o[1] + gj * h, o[2] + gk * h, far) : 1;
       if (v === 0) v = 1e-9;
-      vals[i + S * (j + S * k)] = v;
+      vals[at] = v;
     }
+  };
+  for (let bk = 0; bk < nb[2]; bk++) for (let bj = 0; bj < nb[1]; bj++) for (let bi = 0; bi < nb[0]; bi++) {
+    if (empty[(bi >> 2) + eu * ((bj >> 2) + ev * (bk >> 2))]) continue;
+    const cx = o[0] + (bi + 0.5) * B * h, cy = o[1] + (bj + 0.5) * B * h, cz = o[2] + (bk + 0.5) * B * h;
+    if (Math.abs(f(cx, cy, cz, 2 * R + far)) > 1.25 * R + h) continue;
+    known.fill(0); fill(0, 0, 0, B, bi, bj, bk);
     for (let k = 0; k < B; k++) for (let j = 0; j < B; j++) for (let i = 0; i < B; i++) {
       const gi = bi * B + i, gj = bj * B + j, gk = bk * B + k;
       if (gi >= n[0] - 1 || gj >= n[1] - 1 || gk >= n[2] - 1) continue;
@@ -917,7 +968,21 @@ function gradient(f, x, y, z, e, far) {
 export function sharpen({ verts, tris }, f, h) {
   const nv = verts.length / 3, nt = tris.length / 3, e = h * 0.02, far = 2 * h;
   const N = new Float32Array(nv * 3);
-  for (let v = 0; v < nv * 3; v += 3) { gradient(f, verts[v], verts[v + 1], verts[v + 2], e, far); N[v] = G[0]; N[v + 1] = G[1]; N[v + 2] = G[2]; }
+  // The shape's own direction only where the triangles round a point turn at all (10 degrees; tiny ones don't count):
+  // on the smooth rest, by far the most, their average will do.
+  const F = new Float32Array(nt * 3), turns = new Uint8Array(nv);
+  for (let t = 0; t < nt; t++) {
+    const a = tris[t * 3] * 3, b = tris[t * 3 + 1] * 3, c = tris[t * 3 + 2] * 3, ux = verts[b] - verts[a], uy = verts[b + 1] - verts[a + 1], uz = verts[b + 2] - verts[a + 2], vx = verts[c] - verts[a], vy = verts[c + 1] - verts[a + 1], vz = verts[c + 2] - verts[a + 2];
+    const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
+    F[t * 3] = x; F[t * 3 + 1] = y; F[t * 3 + 2] = z;
+    for (const v of [a, b, c]) { N[v] += x; N[v + 1] += y; N[v + 2] += z; }
+  }
+  for (let v = 0; v < nv * 3; v += 3) { const l = Math.sqrt(N[v] ** 2 + N[v + 1] ** 2 + N[v + 2] ** 2) || 1; N[v] /= l; N[v + 1] /= l; N[v + 2] /= l; }
+  for (let t = 0; t < nt; t++) {
+    const x = F[t * 3], y = F[t * 3 + 1], z = F[t * 3 + 2], l = Math.sqrt(x * x + y * y + z * z);
+    if (l > 0.02 * h * h) for (let k = 0; k < 3; k++) { const v = tris[t * 3 + k]; if (x * N[v * 3] + y * N[v * 3 + 1] + z * N[v * 3 + 2] < 0.985 * l) turns[v] = 1; }
+  }
+  for (let i = 0; i < nv; i++) if (turns[i]) { const v = i * 3; gradient(f, verts[v], verts[v + 1], verts[v + 2], e, far); N[v] = G[0]; N[v + 1] = G[1]; N[v + 2] = G[2]; }
   const at = new Int32Array(nv).fill(-1), points = [];
   const dotN = (a, b) => N[a * 3] * N[b * 3] + N[a * 3 + 1] * N[b * 3 + 1] + N[a * 3 + 2] * N[b * 3 + 2];
   for (let t = 0; t < tris.length; t += 3) {
@@ -951,7 +1016,7 @@ export function sharpen({ verts, tris }, f, h) {
       if (!stale[i]) continue;
       const t = near[i] * 3, a = tris[t] * 3, b = tris[t + 1] * 3, c = tris[t + 2] * 3;
       let x = (V[a] + V[b] + V[c]) / 3, y = (V[a + 1] + V[b + 1] + V[c + 1]) / 3, z = (V[a + 2] + V[b + 2] + V[c + 2]) / 3;
-      for (let k = 0; k < stale[i]; k++) { const d = Math.max(-h, Math.min(h, gradient(f, x, y, z, e, far))); x -= d * G[0]; y -= d * G[1]; z -= d * G[2]; }
+      for (let k = 0; k < stale[i]; k++) { const d = Math.max(-h, Math.min(h, gradient(f, x, y, z, e, far))); x -= d * G[0]; y -= d * G[1]; z -= d * G[2]; if (Math.abs(d) < 0.04 * h) break; }
       M[i * 6] = x; M[i * 6 + 1] = y; M[i * 6 + 2] = z; M[i * 6 + 3] = G[0]; M[i * 6 + 4] = G[1]; M[i * 6 + 5] = G[2];
       stale[i] = 0;
     }
@@ -1148,7 +1213,8 @@ export function shapeNormals(p, f, h) {
 // no triangle turns over or gets needle-thin, and the mesh stays closed and manifold (the two ends share exactly the
 // two neighbours of the edge). Flat and gently curved areas lose most of their triangles; edges and detail keep theirs.
 // The planes' average hides a small corner beside big flats, so with the shape's distance f given, a merge must also keep
-// the point and the new triangles' middles within 1.5 tol of the shape itself.
+// the point and the new triangles' middles within 1.5 tol of the shape itself. (The shape is slow to ask, so it's asked
+// only once the merges made there could have added up to a third of that: `off`, by the planes before and after.)
 // {verts, tris} (indexed, closed) → positions.
 export function simplify({ verts, tris }, tol, f = null, far = 1) {
   const P = Float64Array.from(verts), T = Int32Array.from(tris);
@@ -1231,6 +1297,7 @@ export function simplify({ verts, tris }, tol, f = null, far = 1) {
   // Marks for the link check. (A point's list of triangles can still hold ones collapsed away: `alive` says.)
   const mark = new Int32Array(nv);
   let stamp = 0;
+  const middle = new Float64Array(90), off = new Float32Array(nv);
   // b into a, at x, y, z, unless that would spoil the mesh. → the triangles round it now, or null.
   function collapse(a, b, x, y, z) {
     // No point gathers a crowd of triangles (slow, and long thin fans). The lists lose their collapsed triangles here.
@@ -1245,9 +1312,8 @@ export function simplify({ verts, tris }, tol, f = null, far = 1) {
     stamp++;
     for (const t of around[b]) for (let k = 0; k < 3; k++) { const v = T[t * 3 + k]; if (v !== b && mark[v] === stamp - 1) { mark[v] = stamp; shared++; } }
     if (shared !== 2) return null;
-    if (f && Math.abs(f(x, y, z, far)) > most) return null;
     // Nothing turns over or gets thin round the merged point.
-    let ok = true;
+    let ok = true, asked = 0, moved = 0;
     for (let side = 0; side < 2 && ok; side++) {
       const v = side ? b : a;
       for (const t of around[v]) {
@@ -1268,11 +1334,22 @@ export function simplify({ verts, tris }, tol, f = null, far = 1) {
         else if (la < 1e-12 || thin < 0.005) { ok = false; break; }
         if (N[0] * bx + N[1] * by + N[2] * bz < 0.2 * la * lb) { ok = false; break; }
         // Off the plane of a triangle it was a corner of.
-        if (Math.abs((x - P[p * 3]) * bx + (y - P[p * 3 + 1]) * by + (z - P[p * 3 + 2]) * bz) > most * lb) { ok = false; break; }
-        if (f && la > 0.02 * most && Math.abs(f((x + P[q * 3] + P[r * 3]) / 3, (y + P[q * 3 + 1] + P[r * 3 + 1]) / 3, (z + P[q * 3 + 2] + P[r * 3 + 2]) / 3, far)) > most) { ok = false; break; }
+        const away = Math.abs((x - P[p * 3]) * bx + (y - P[p * 3 + 1]) * by + (z - P[p * 3 + 2]) * bz);
+        if (away > most * lb) { ok = false; break; }
+        if (f) for (const o of [a * 3, b * 3]) moved = Math.max(moved, Math.abs((P[o] - x) * N[0] + (P[o + 1] - y) * N[1] + (P[o + 2] - z) * N[2]) / (la || 1));
+        moved = Math.max(moved, away / (lb || 1));
+        if (f && la > 0.02 * most) { const m = asked++ * 3; middle[m] = (x + P[q * 3] + P[r * 3]) / 3; middle[m + 1] = (y + P[q * 3 + 1] + P[r * 3 + 1]) / 3; middle[m + 2] = (z + P[q * 3 + 2] + P[r * 3 + 2]) / 3; }
       }
     }
     if (!ok) return null;
+    // (The shape itself is asked last: by far the slowest.)
+    let sum = Math.max(off[a], off[b]) + moved;
+    if (f && sum > most / 3) {
+      sum = Math.abs(f(x, y, z, far));
+      if (sum > most) return null;
+      for (let m = 0; m < asked * 3; m += 3) { const d = Math.abs(f(middle[m], middle[m + 1], middle[m + 2], far)); if (d > most) return null; if (d > sum) sum = d; }
+    }
+    off[a] = sum;
     // b goes into a.
     P[a * 3] = x; P[a * 3 + 1] = y; P[a * 3 + 2] = z;
     const keep = [];

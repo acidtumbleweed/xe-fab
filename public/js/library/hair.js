@@ -60,8 +60,10 @@ function plait(name, p, length, r, s, least, ahead = 0) {
   return out;
 }
 
-export function hairShapes(set, style, s, { seed = 1, parting = 0.3, thin = 0.3 } = {}) {
-  const D = headDistance(set), { eyes } = headOf(set), eye = eyes[0].c[2], rnd = chance(seed), out = [], h = style;
+export function hairShapes(set, style, s, { seed = 1, parting = 0.3, thin = 0.3, cover = null } = {}) {
+  const D = headDistance(set), { eyes } = headOf(set), eye = eyes[0].c[2], rnd = chance(seed), out = [], h = cover ? { ...style, volume: min(style.volume, cover.room * 0.5), up: 0, ...(cover.rim < 0.3 ? { bun: 0, tail: 0, braid: 0, length: min(style.length, 0.45) } : {}), tieZ: min(style.tieZ, max(0.3, cover.rim - 0.14)) } : style;
+  // Under a hat, pressed to the head: no part of a lock further off it than there is room.
+  const pressed = (p, r) => { if (!cover) return p; for (let i = 0; i < 3 && cover.under(p); i++) { const d = D(p[0], p[1], p[2]), most = max(r * 0.4, cover.room - r - 0.012); if (d <= most) break; p = add(p, slope(D, p), most - d); } return cover.under(p) ? cover.inside(p, r) : p; };
   const least = min(thin, 0.05 * s), r0 = max(h.r, least / s), n = Math.round(clamp(1150 * (0.021 / r0) ** 1.6, 110, 1300)), blend = r0 * 0.3, locks = [];
   const tie = h.tie > 0.5 ? (() => { const d = unit([0, 0.62, h.tieZ - 0.6]); const p = h.tieZ > 0.95 ? onHead(D, MID, unit([0, 0.25, 1])) : onHead(D, MID, d); return add(p, slope(D, p), 0.03); })() : null;
   const part = 0.12 * parting;
@@ -82,6 +84,7 @@ export function hairShapes(set, style, s, { seed = 1, parting = 0.3, thin = 0.3 
       const u = k / steps, taper = tie ? 1 - 0.25 * u : u < 0.55 ? 1 : lerp(1, 0.28, ((u - 0.55) / 0.45) ** 1.4);
       let c = p;
       if (h.wave || h.curl) { const a = (0.02 * h.wave + 0.03 * h.curl) * min(1, u * 2.5), t = ph + u * L * (h.curl ? 30 : fr); c = [p[0] + a * Math.sin(t), p[1] + a * (h.curl ? Math.cos(t) : 0.4 * Math.sin(t + 1)), p[2] + (h.curl ? a * 0.5 * Math.sin(t * 0.7) : 0)]; }
+      c = pressed(c, r0);
       pts.push([...c, r0 * taper * lerp(0.75, 1, min(1, u * 5 + edge))]);
       if (k === steps) break;
       const M = slope(D, p), d = D(...p), held = clamp(1 - (d - off) / 0.12, 0, 1);
@@ -98,10 +101,11 @@ export function hairShapes(set, style, s, { seed = 1, parting = 0.3, thin = 0.3 
       const now = D(...p), want = stop ? off * (1 - 0.6 * u) + r0 * 0.2 : off * min(1, 0.25 + u * 4);
       if (now < want) p = add(p, slope(D, p), want - now);
       else if (h.up < 0.3 && u < 0.35 && now > want + 0.01) p = add(p, M, -(now - want) * 0.6);
+      p = pressed(p, r0);
     }
     locks.push(pts);
   }
-  out.push(...clumped(locks, 9, tie ? 0.3 : h.clump).flatMap((p) => lock('Lock', p, s, blend, least)));
+  out.push(...clumped(locks, 9, tie ? 0.3 : h.clump).map((l) => (cover ? l.map((q) => [...pressed([q[0], q[1], q[2]], q[3]), q[3]]) : l)).flatMap((p) => lock('Lock', p, s, blend, least)));
   if (tie) {
     const at = (p) => p.map((c) => c * s);
     if (h.bun > 0.02) { // coils

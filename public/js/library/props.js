@@ -22,10 +22,10 @@ const curve = (P) => P.slice(0, -1).flatMap((p, i) => { const a = P[max(0, i - 1
 
 const held = [
   {
-    id: 'staff', name: 'Walking staff', about: 'a traveller\'s or wizard\'s staff, held at 0. For a figure standing on z = 0 set "reach" to how high the hand is, so it ends on the ground.', anchors: ['top'],
-    settings: { style: { about: '', choice: pick('plain', 'gnarled', 'crook', 'crystal', 'orb', 'lantern', 'rings'), default: 'gnarled' }, above: { about: 'how far it goes over the hand, in hands', number: [0.5, 8], default: 3.4 }, reach: { about: 'how far below the hand', number: [0, 400], default: null, unit: 'mm' }, seed: { about: 'another piece of wood', number: [1, 99], default: 1 }, ...from },
+    id: 'staff', name: 'Walking staff', about: 'a traveller\'s or wizard\'s staff, held at 0. In a "grip" hand of an arm set to "hold up" it stands upright, down to the ground.', anchors: ['top'],
+    settings: { style: { about: '', choice: pick('plain', 'gnarled', 'crook', 'crystal', 'orb', 'lantern', 'rings'), default: 'gnarled' }, above: { about: 'how far it goes over the hand, in hands', number: [0.5, 8], default: 3.4 }, reach: { about: 'how far below the hand; down to the ground when it stands upright', number: [0, 400], default: null, unit: 'mm' }, seed: { about: 'another piece of wood', number: [1, 99], default: 1 }, ...from },
     make(p, ctx) {
-      const { v, V, rod } = life(p, ctx), rnd = chance(p.seed), up = p.above * HAND, low = p.reach === null ? -4.6 * HAND : -p.reach / v(1000) * 1000, knotty = p.style !== 'plain' && p.style !== 'rings', n = 15, out = [], r = 15;
+      const { v, V, rod } = life(p, ctx), rnd = chance(p.seed), up = p.above * HAND, reach = p.reach ?? (ctx.ground ? ctx.ground - rod(13, 0.5) : null), low = reach === null ? -4.6 * HAND : -reach / v(1000) * 1000, knotty = p.style !== 'plain' && p.style !== 'rings', n = 15, out = [], r = 15;
       const line = [...Array(n)].map((_, i) => { const u = i / (n - 1), z = lerp(low, up, u), free = min(1, Math.abs(z) / 250); return [...V([(knotty ? 13 : 0) * sin(z / 190 + p.seed) * free, (knotty ? 10 : 0) * cos(z / 150 + p.seed * 2) * free - (knotty ? 10 * cos(p.seed * 2) * 0 : 0), z]), rod(r * lerp(0.85, 1.15, u) * (knotty ? 0.88 + 0.3 * rnd() : 1), 0.5)]; }), top = line[n - 1], T = [top[0], top[1], top[2]], on = (x, y, z) => [T[0] + v(x), T[1] + v(y), T[2] + v(z)].map(r3);
       out.push(strand('Staff', line, v(4)));
       if (knotty) for (let i = 2; i < n - 1; i += 3) { const q = line[i]; if (Math.abs(q[2]) > v(140)) out.push(ball('Knot', [r3(q[0] + q[3] * 0.6 * cos(i * 2)), r3(q[1] + q[3] * 0.6 * sin(i * 2)), q[2]], [q[3] * 0.75, q[3] * 0.75, q[3] * 1.15].map(r3), { blend: r3(q[3] * 0.6) })); }

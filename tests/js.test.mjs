@@ -785,6 +785,35 @@ test('library: a dressed figure with a hat and a lantern comes out closed', asyn
   assert.equal(made.parts.length, 5);
   for (const p of made.parts) assert.equal(openEdgesIn(p.positions), 0, p.name);
 });
+const pathPoints = (list, out = []) => { for (const n of list) { for (const p of n.paths || []) out.push(...p); if (n.shapes) pathPoints(n.shapes, out); } return out; };
+test('library: a staff held up stands upright, down to the ground', async () => {
+  for (const pose of ['stand', 'walk', 'heroic']) {
+    const { build } = await resolved([{ name: 'A', shapes: [body({ pose, right_arm: 'hold up', right_hand: 'grip' })] }, { name: 'Staff', shapes: [asset('S', 'props/staff', { on: 'Body/right hand', set: { style: 'plain' } })] }]), [staff] = build.parts[1].shapes, m = staff.m;
+    assert.ok(m[10] > 0.98, `${pose}: leans, ${m[10].toFixed(3)}`);
+    const low = Math.min(...pathPoints(build.parts[1].shapes).map(([x, y, z, r]) => m[8] * x + m[9] * y + m[10] * z + m[11] - r));
+    assert.ok(Math.abs(low) < 0.6, `${pose}: ends at ${low.toFixed(2)}`);
+  }
+});
+test('library: hair stays inside the hat over it', async () => {
+  for (const hat of ['wizard hat', 'wide hat', 'knit cap', 'open helmet']) for (const style of ['long', 'curly', 'ponytail']) {
+    const { build } = await resolved([{ name: 'S', shapes: [asset('Head', 'people/head', { set: { size: 14, years: 74, figure: 'masculine' } })] }, { name: 'R', shapes: [asset('R', 'people/hair', { of: 'Head', set: { style } })] }, { name: 'W', shapes: [asset('W', 'people/headwear', { of: 'Head', set: { style: hat } })] }]);
+    const f = distanceOf(build.parts[2]), eye = 0.62; let most = 0;
+    for (const [x, y, z, r] of pathPoints(build.parts[1].shapes)) if (z / 14 > eye + 0.2) most = Math.max(most, f(x, y, z) + r);
+    assert.ok(most < 0.15, `${style} under a ${hat}: ${most.toFixed(2)} mm outside`);
+  }
+});
+test('library: a cloak is one piece and reaches the shoulders, however far they lean', async () => {
+  for (const pose of ['stand', 'crouch', 'lunge']) {
+    const { build } = await resolved([{ name: 'A', shapes: [body({ height: 110, pose })] }, { name: 'C', shapes: [asset('C', 'people/clothes', { of: 'Body', set: { wear: ['cloak'] } })] }]);
+    assert.equal(piecesOf(makePart(build.parts[1], 0.9).positions), 1, pose);
+    const f = distanceOf(build.parts[1]), { anchors } = assetOf('people/body').make(fullSettings(assetOf('people/body'), { height: 110, pose }));
+    for (const side of ['left shoulder', 'right shoulder']) { const m = anchors[side].m; assert.ok(f(m[3], m[7] + 1, m[11]) < 3, `${pose}: ${side}`); }
+  }
+});
+test('shapes: overlapping ones are as deep as the deepest, so what is cut from them is cut clean', () => {
+  const box = (at, size) => ({ name: 'b', shape: 'box', size, at, round: 0 }), f = distanceOf({ name: 'p', shapes: [{ name: 'g', shape: 'group', shapes: [box([4.9, 0, 0], [10, 10, 10]), box([0, 0, 0], [30, 30, 30])] }] });
+  assert.ok(Math.abs(f(0, 0, 0) + 15) < 0.01, String(f(0, 0, 0)));
+});
 test('library: no weapon is a piece of its own', () => {
   // (not the head's: a mouth may be a cupid's bow)
   const names = assets().filter((a) => a.key !== 'people/head').flatMap((a) => [a.id, a.name, ...Object.values(a.settings).flatMap((s) => (s.choice ? Object.keys(s.choice) : s.list || []))]).concat(Object.keys(HEADWEAR), Object.keys(HANDS), Object.keys(ARMS));

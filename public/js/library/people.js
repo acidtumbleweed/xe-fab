@@ -2,7 +2,7 @@
 // hands. All original forms, smooth and plain (no anatomical detail); children and teenagers always come dressed.
 
 import { AGES, ARMS, BUILDS, CLOTHES, FIGURES, HANDS, POSES, STYLES, bodyShapes, clothesShapes, footShapes, handShapes } from './body.js';
-import { HEADWEAR, headwearShapes } from './headwear.js';
+import { HEADWEAR, coverOf, headwearShapes } from './headwear.js';
 import { BEARDS, HAIR, beardShapes, hairShapes } from './hair.js';
 import { CHEEKS, EARS, EYES, FACES, JAWS, MOODS, MOUTHS, NOSES, ORIGINS, TUNES, faceAt, headOf } from './face.js';
 
@@ -15,6 +15,7 @@ export function headSet(p, size) { // a head's own settings, with what its size 
   const bold = p.bold ?? (size < 9 ? 1 : size < 14 ? 0.75 : size < 22 ? 0.4 : size < 32 ? 0.15 : 0);
   return { years: p.years, figure: p.figure, origin: p.origin, weight: p.weight, face: p.face, eyes: p.eyes, nose: p.nose, mouth: p.mouth, ears: p.ears, jaw: p.jaw, cheeks: p.cheeks, expression: p.expression, tune: p.tune, bold, irises: p.irises && size >= 6 };
 }
+const hatOn = (ctx, set) => { const hat = ctx.of?.along?.map((q) => q.asset === 'people/headwear' && coverOf(set, q.set.style, q.set.room)).filter(Boolean); return hat?.length ? hat[0] : null; };
 const headBelow = (ctx) => { if (ctx.of?.asset !== 'people/head') return null; const size = ctx.of.set.size ?? ctx.of.size ?? 30; return { size, set: headSet(ctx.of.set, size) }; };
 function browShapes(set, brow, s) {
   if (!brow.t) return [];
@@ -75,7 +76,7 @@ export const people = {
     {
       id: 'hair', name: 'Hair', group: 'Hair', of: 'head', about: 'hair grown on a head, in sculpted locks. A part of its own for another colour, or in the head\'s part.',
       settings: { style: { about: '', choice: HAIR, default: 'short', mix: true }, length: { about: 'times the style\'s', number: [0.3, 2.5], default: 1 }, volume: { about: 'times the style\'s', number: [0, 3], default: 1 }, parting: { about: 'to its left (- right)', number: [-1, 1], default: 0.3 }, seed: { about: 'other locks of the same style', number: [1, 99], default: 1 } },
-      make: (p, ctx) => { const h = headBelow(ctx); return h ? { shapes: hairShapes(h.set, { ...p.style, length: p.style.length * p.length, tail: p.style.tail * p.length, braid: p.style.braid * p.length, volume: p.style.volume * p.volume }, h.size, { seed: p.seed, parting: p.parting }) } : { shapes: [], notes: ['hair goes "of" a people/head.'] }; },
+      make: (p, ctx) => { const h = headBelow(ctx); return h ? { shapes: hairShapes(h.set, { ...p.style, length: p.style.length * p.length, tail: p.style.tail * p.length, braid: p.style.braid * p.length, volume: p.style.volume * p.volume }, h.size, { seed: p.seed, parting: p.parting, cover: hatOn(ctx, h.set) }) } : { shapes: [], notes: ['hair goes "of" a people/head.'] }; },
     },
     {
       id: 'beard', name: 'Beard', group: 'Hair', of: 'head', about: 'a beard or moustache grown on a head.',
@@ -83,7 +84,7 @@ export const people = {
       make: (p, ctx) => { const h = headBelow(ctx); return h ? { shapes: beardShapes(h.set, { ...p.style, chin: p.style.chin * p.length, cheek: p.style.cheek * p.length, lip: p.style.lip * Math.sqrt(p.length) }, h.size, { seed: p.seed }) } : { shapes: [], notes: ['a beard goes "of" a people/head.'] }; },
     },
     {
-      id: 'headwear', name: 'Hats and helmets', group: 'Clothes', of: 'head', about: 'worn on a head and fitted to it: hats, hoods, helmets, crowns, glasses. A part of its own for another colour. Short or tied hair goes under a hat; under a helmet or a hood, no hair or "cropped".',
+      id: 'headwear', name: 'Hats and helmets', group: 'Clothes', of: 'head', about: 'worn on a head and fitted to it: hats, hoods, helmets, crowns, glasses. A part of its own for another colour. The hair "of" the same head is pressed flat under it.',
       settings: { style: { about: 'hood: up, over the head (the clothes\' hood is down)', choice: HEADWEAR, default: 'wide hat' }, room: { about: 'for the hair under it, in shares of the head', number: [0, 0.25], default: 0.07 }, folds: { about: 'how deep the cloth folds', number: [0, 2], default: 1 }, seed: { about: 'other folds', number: [1, 99], default: 1 } },
       make: (p, ctx) => { const h = headBelow(ctx); return h ? { shapes: headwearShapes(h.set, p.style, h.size, { room: p.room, seed: p.seed, folds: p.folds }) } : { shapes: [], notes: ['headwear goes "of" a people/head.'] }; },
     },
