@@ -33,14 +33,35 @@ photorealistic in form.
 
 ## Next
 
-1. More pieces. Asked for by the trial below and not there yet: amulet, brooch, bracers, a robe with wide sleeves, a short
-   jacket, a waist apron, a key ring, a rolled map, animal companions, a counter, a hanging sign, greying hair, tusks.
-   The assistant's words were made clearer after that trial; try it again, and with xe-agent itself.
-2. A Library browser in the app: packs, pictures, settings, Add. Then a person's own pieces and packs, as plain data.
+1. A person's own pieces and packs on the shelves, as plain data, never code. A model they bring works the same for any
+   piece.
+2. More pieces: animal companions, a rolled map, a counter, a hanging sign, greying hair, tusks, hats for children. Try
+   the assistant again with xe-agent itself.
 3. Skin tones by name; long hair opens at the sides of the back; hairlines a little toothed.
 4. Speed: a head or plate armour still takes about 15 s at normal detail (it was 20 to 40). Hair is next.
 5. Fingers are 0.5 to 0.8 mm thick on a 32 mm figure: fine for resin, thin for other ways to print.
 6. README.
+
+## The Library tab
+
+- `shelf.js`: the shelves and the things on them, each an asset with settings, a colour and where it goes. A new garment,
+  hat or prop needs a line there, or people only get it from the assistant. `node bin/library-pictures.mjs` makes the
+  pictures missing (`public/img/library`; everybody dressed); `… mjs hat` makes those with "hat" in the id again. Do it
+  after changing how something looks. A test wants a picture for every thing.
+- `placing.js`: adding, changing and removing in a recipe, as plain functions. A thing for a hand closes the hand and
+  takes the other one when that one is full; a base goes under the figure; clothes with nobody to wear them bring
+  somebody, dressed; a removed body takes along what's on it.
+- `library-panel.js`: the tab itself: shelves, search, a thing's page, "In this build" with every setting. The settings
+  form is made from what each asset says of its settings. Changes go through `useBuild`, so Undo works.
+- The preset "character" (presets.js) starts a dressed figure made of library pieces and opens the tab.
+
+## Jewellery and what lies on clothes
+
+- `onto.js` `skinOf(shapes)`: the dressed body's outside: distance, way out, a ray in, and `hang`, a cord let go round
+  the neck. Necklaces (`jewellery.js`), scarves, hoods and neck guards use it, so they lie on what's worn, in any pose.
+  Never place such a thing by a fixed radius: scarves were 96% inside the neck that way, and nobody saw it until each was
+  drawn by itself.
+- Coats and jackets are open in front; `outside()` widens a skirt over what's worn under it.
 
 ## The assistant and the library
 

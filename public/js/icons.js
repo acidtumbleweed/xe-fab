@@ -28,6 +28,7 @@ const PATHS = {
   mirror: 'M12 3v18 M8 7L4 12l4 5 M16 7l4 5-4 5',
   sparkle: 'M12 3l2 5 5 2-5 2-2 5-2-5-5-2 5-2z M19 15l1 2 2 1-2 1-1 2-1-2-2-1 2-1z',
   parts: 'M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M13 13h7v7h-7z',
+  shelf: 'M3 20h18 M3 11h18 M5 11V4h4v7 M9 11V6h3v5 M14 11l2-7 3 1-1.6 6 M5 20v-6h5v6 M14 20v-5h5v5',
   order: 'M6 3h12v18l-3-2-3 2-3-2-3 2z M9 8h6 M9 12h6',
   notes: 'M5 3h14v18H5z M9 8h6 M9 12h6 M9 16h4',
   chevron: 'M9 6l6 6-6 6',

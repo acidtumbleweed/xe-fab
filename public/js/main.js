@@ -20,6 +20,7 @@ import { partsPanel } from './parts-panel.js';
 import { loadImage, sectionTile, sheet } from './pictures.js';
 import { STATUSES, orderForm } from './order-form.js';
 import { recipePanel } from './recipe-panel.js';
+import { libraryPanel } from './library-panel.js';
 import { PRESETS, PROCESSES, presetBuild, presetNotes, usualGap } from './presets.js';
 import { libraryGuide } from './library/index.js';
 import { makeBuildAsync, movedPart, normalizeBuild, strokeShape } from './sculpt.js';
@@ -64,6 +65,14 @@ const partsList = partsPanel($('#design-panel'), {
   onSelect: (i) => tool.select(i),
   onExport: (i, kind) => exportParts([i], kind),
   footer: el('div', {}, edits.root, recipe.root),
+});
+const shelves = libraryPanel($('#library-panel'), {
+  build: () => (current?.kind === 'build' ? current.design : null),
+  apply: (raw, key) => { remember(key); return useBuild(raw); },
+  start: () => openNewSheet('character'),
+  ask: (question, yes) => ask(question, yes),
+  tell: (text) => toast(text),
+  picked: (i) => { partsList.select(i); tool.select(i); },
 });
 const showTab = tabs($('#tabs'), $('#panel'), 'xefab.tab');
 const assistant = assistantPanel($('#assistant-panel'), {
@@ -363,6 +372,7 @@ async function useBuild(raw, settings = null, changes = null, save = true) {
   current.design = build;
   if (save) queueSave({ design: build });
   recipe.set(build, problems);
+  shelves.refresh();
   const run = ++buildRun;
   const id = current.id;
   buildNotes = problems;
@@ -503,6 +513,7 @@ async function opened(id, request) {
   document.body.classList.toggle('is-build', p.kind === 'build');
   $('[data-tab=design]').lastChild.textContent = isParts(p) ? 'Parts' : 'Design';
   history.past = []; history.future = []; history.key = '';
+  shelves.refresh(true);
   undoButtons();
   tool.reset();
   order.set(p);
@@ -529,6 +540,7 @@ async function opened(id, request) {
     form.set(null);
     partsList.clear();
     shapes = null;
+    $('#stage-empty').hidden = true; // (the view is empty till it's made, but this isn't the start any more)
     showInfo([], ['Making it…']);
     await useBuild(p.design, null, null, false);
   } else {
@@ -853,6 +865,7 @@ $('#new-form').addEventListener('submit', async (e) => {
   const name = f.elements.name.value.trim() || (build ? PRESETS.find((x) => x.key === f.elements.preset.value)?.name || 'New part' : `${BOARDS[key].name} case`);
   try {
     const describe = f.elements.describe.value.trim();
+    const browse = build && f.elements.preset.value === 'character' && !describe;
     const process = f.elements.process.value;
     const chosen = { height: f.elements.height.value, process, gap: f.elements.gap.value };
     const start = build && presetBuild(f.elements.preset.value, chosen);
@@ -863,6 +876,7 @@ $('#new-form').addEventListener('submit', async (e) => {
     $('#new-sheet').hidden = true;
     f.reset();
     await loadList();
+    if (browse) showTab('library');
     await openProject(p.id, describe); // with a description, the assistant designs the first version straight away
   } catch (err) {
     toast(err.message, 'error');

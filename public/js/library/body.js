@@ -43,6 +43,7 @@ export const ARMS = {
   'hold up': [20, 17, 8, 70, 0, 0], // the forearm level ahead: what's in a grip hand stands upright (a staff, a torch, a lantern): the wrist turns until it does
  
   relaxed: [4, 13, 18, 20, 12, 4], down: [0, 8, 5, 6, 0, 0], hip: [-26, 44, 78, 96, 30, 38], raised: [158, 22, 0, 22, 0, 0], forward: [84, 6, 0, 8, 0, 0], side: [0, 86, 0, 6, 70, 0],
+  offer: [16, 12, 4, 84, 88, 0], // (the palm up, for what rests on it)
   bent: [14, 14, 6, 88, 0, 0], guard: [38, 30, 26, 84, 0, 0], ready: [62, 34, 10, 62, 0, 0], 'swing back': [112, 62, -30, 78, 0, 0], low: [22, 30, 0, 34, 0, 0], crossed: [34, 10, 80, 104, 20, 0], behind: [-38, 16, 30, 40, 0, 0],
   chin: [48, 4, 38, 138, 0, 10], cast: [76, 20, 12, 26, 40, -48], wave: [18, 78, -92, 88, 60, 0], lap: [22, 12, 30, 62, 40, 0], pump: [-42, 14, 6, 84, 0, 0], reach: [128, 14, 0, 10, 0, 0],
 };
@@ -240,7 +241,8 @@ export function handShapes(L, kind, { thin = 0.5, wrist = 0.1 * L, holds = null,
     shapes.push({ name: 'Grip', shape: 'cylinder', r: R0, h: L * 2, at: [C[0], 0, C[1]], turn: [90, 0, 0], op: 'cut' });
     if (ajar) shapes.push({ name: 'Way in', shape: 'group', op: 'cut', at: [C[0], 0, C[1]], turn: [0, -38, 0], shapes: [{ name: 'Way in', shape: 'box', size: [R0 * 1.72, L * 2, L], at: [0, 0, L / 2] }] });
   }
-  return { shapes, opening: 2 * R0, grip: { at: grip ? [C[0], 0, C[1]] : [-l(0.165), 0, -l(0.5)], turn: [90, 0, 0] }, palm: { at: [-tk, 0, -l(0.3)], turn: [0, -90, 0] } };
+  // rest: on the palm, z out of it and y toward the wrist, where an open hand has what lies on it.
+  return { shapes, opening: 2 * R0, rest: kind === 'open' || kind === 'flat' ? [0, 0, -1, -tk, -1, 0, 0, 0, 0, 1, 0, -l(0.44)] : null, grip: { at: grip ? [C[0], 0, C[1]] : [-l(0.165), 0, -l(0.5)], turn: [90, 0, 0] }, palm: { at: [-tk, 0, -l(0.3)], turn: [0, -90, 0] } };
 }
 
 // ---- Feet ----------------------------------------------------------------------------------------------------------------
@@ -296,7 +298,7 @@ export function bodyShapes(set) {
   for (const a of sk.arms) {
     const hand = handShapes(D.hand, set[a.side > 0 ? 'left_hand' : 'right_hand'] || (/guard|duel/.test(set.pose) || (set.pose === 'play' && a.side > 0) ? 'grip' : 'relaxed'), { holds: set.grip_holds, ajar: set.grip_ajar, thin: D.thin, wrist: F.R(0.0122, 0.08 * mp, 0.86) });
     if (set.hands) shapes.push(at(flipped(a.hand, a.side), { name: `${a.side > 0 ? 'Left' : 'Right'} hand`, shape: 'group', blend: k(0.004), shapes: hand.shapes }));
-    a.grip = mul(a.hand, a.side > 0 ? own(hand.grip) : chain(FLIP, own(hand.grip), FLIP));
+    const held = hand.rest || own(hand.grip); a.grip = mul(a.hand, a.side > 0 ? held : chain(FLIP, held, FLIP));
   }
   if (set.feet) for (const g of sk.legs) shapes.push(at(flipped(g.foot, g.side), { name: `${g.side > 0 ? 'Left' : 'Right'} foot`, shape: 'group', blend: k(0.006), shapes: footShapes(D.foot, D.ankle, { thin: D.thin, ankle: F.R(0.0172) }) }));
   // Dressed: a thin fitted top and shorts (a child or teenager always, whatever is asked).
@@ -341,6 +343,8 @@ export const CLOTHES = ['t-shirt', 'shirt', 'tunic', 'vest', 'dress', 'robe', 's
 // Worn over the shirt or tunic, in place of a vest.
 const BODY_ARMOUR = ['padded jacket', 'mail shirt', 'scale shirt', 'leather armour', 'breastplate'];
 // What a garment also is: dungarees have legs, a long skirt is a skirt to whatever goes over it.
+// Worn round the shoulders and neck, so under a scarf, a hood or a neck guard.
+const LOWER = ['trousers', 'shorts', 'skirt', 'long skirt', 'tabard'], UPPER = ['t-shirt', 'shirt', 'tunic', 'vest', 'dress', 'robe', 'jacket', 'long coat', 'padded jacket', 'leather armour', 'mail shirt', 'scale shirt', 'breastplate', 'bodice'], ALL = [...UPPER, ...LOWER];
 const ALSO = { dungarees: 'trousers', 'long skirt': 'skirt' };
 const inFull = (list, only) => [...list, ...Object.entries(ALSO).filter(([a, b]) => list.includes(a) && (!only || b === only)).map(([, b]) => b)];
 export function clothesShapes(set, wear, made = null, thickness = null, { folds = 1, texture = 1, woven = false, worn = wear, seed = 1 } = {}) {
@@ -439,7 +443,6 @@ export function clothesShapes(set, wear, made = null, thickness = null, { folds 
     for (const l of sk.legs) { const f = limb('thigh').find((q) => q.side === l.side), m = flipped(l.thigh, l.side), T = D.thigh, r = [F.R(0.0495), F.R(0.051), F.R(0.054)], front = { name: 'Front only', shape: 'group', op: 'intersect', blend: rim * 0.6, shapes: [{ name: 'Front', shape: 'box', size: [k(0.105) * D.limb, k(0.3), T * 3], at: [k(0.022), -k(0.15) + k(0.008), 0], turn: [0, 0, 20], round: k(0.01) }] };
       for (const i of [2, 1, 0]) { const a = -T * (0.1 + 0.145 * i); const h = hoop('Thigh plate', m, a, a - T * 0.185, wider(r, g + t * 1.0 - i * k(0.0018)), wider(r, g + t * 2.1 - i * k(0.0018))); out.push({ ...h, shapes: [...h.shapes, front] }); } }
   }
-  if (has('neck guard')) out.push(at(sk.base, { name: 'Neck guard', shape: 'group', shapes: [{ name: 'Guard', shape: 'cone', r1: D.hh * 0.42 + 2 * t, r2: D.hh * 0.27 + t, h: D.hh * 0.3, round: t * 0.6, at: [0, -D.hh * 0.01, D.hh * 0.05], turn: [10, 0, 0] }, { name: 'Rim', shape: 'torus', R: D.hh * 0.27 + t, r: t * 0.9, at: [0, -D.hh * 0.036, D.hh * 0.195], turn: [10, 0, 0], blend: t * 0.4 }] }));
   // Round a limb: a smooth tube flaring a little at both rims.
   const guards = (part, from, to, name, g) => { for (const f of limb(part)) {
     const m = flipped(f.m, f.side), lo = f.rows[0][0], L = f.rows[f.rows.length - 1][0] - lo, q = [0, 0.33, 0.67, 1].map((u) => { const z = lo + L * lerp(from, to, u), row = rowsBetween(f.rows, lerp(from, to, u), Math.min(1, lerp(from, to, u) + 0.02))[0]; return [z, row.slice(1, 4)]; }), full = q.map(([z, a]) => [z, a.map((v) => v + g)]);
@@ -557,13 +560,35 @@ export function clothesShapes(set, wear, made = null, thickness = null, { folds 
     const m = flipped(g.foot, g.side), L = D.foot, a = D.ankle, shoe = (grow) => footShapes(L, a, { bare: false, t: grow, thin: D.thin, ankle: F.R(0.0172) }), S = Math.max(0.7, k(0.011)), w = Math.max(0.9, L * 0.09), slab = (at0, turn) => ({ name: 'Strap', shape: 'box', size: [L * 2, w, L * 2], at: at0, turn });
     out.push(at(m, { name: 'Sandal sole', shape: 'group', shapes: [{ name: 'Sole', shape: 'group', shapes: shoe(t * 1.8) }, { name: 'Sole top', shape: 'box', size: [L * 3, L * 3, L], at: [0, 0, -a + S * 0.7 + L / 2], op: 'cut' }] }), at(m, { name: 'Sandal straps', shape: 'group', shapes: [{ name: 'Straps', shape: 'group', shapes: shoe(t * 1.35) }, { name: 'Where', shape: 'group', op: 'intersect', blend: t * 0.3, shapes: [slab([0, -L * 0.5, 0], [-12, 0, 8]), slab([0, -L * 0.22, 0], [-38, 0, 0]), { name: 'Ankle strap', shape: 'box', size: [L * 2, L * 2, w], at: [0, 0, a * 0.12], turn: [-8, 0, 0] }] }] }));
   }
+  // The outside of the body with some of what's worn on it.
+  const skins = new Map(), dressedIn = (kinds) => { if (!skins.has(kinds)) { const list = worn.filter((x) => kinds.includes(x)); skins.set(kinds, skinOf([...bodyShapes({ ...set, hands: false, feet: false }).shapes, ...(list.length ? clothesShapes(set, list, null, null, { folds: 0, texture: 0 }) : [])], k(0.012))); } return skins.get(kinds); };
   if (has('belt', 'pouch')) {
     const g = t * (armoured ? 4.6 : gown || over('skirt', 'vest') ? 2.75 : 2.3); // (round the hips a layer lands about twice as far out as it says)
     out.push(layer(sk, 'Belt', core(sk, F, set, { arm: 1, fore: 1, thigh: 1, shin: 1 }), g, { neck: 0, above: D.waist * 0.4, below: D.waist * 0.7, edge: t * 1.6, relief: [...hide(), ...[0.42, 0.68].map((q) => ({ kind: 'band', m: sk.pelvis, z: D.waist * q, width: k(0.007), depth: t * 0.4 }))] }), at(sk.pelvis, { name: 'Buckle', shape: 'group', shapes: [{ name: 'Buckle', shape: 'box', size: [k(0.04), g * 2, k(0.034)], round: t * 0.5, at: [0, -F.F(0.05) - F.belly * 0.95 - g * 0.95, D.waist * 0.56] }, { name: 'Buckle window', shape: 'box', size: [k(0.021), g * 4, k(0.016)], at: [0, -F.F(0.05) - F.belly - g * 1.9 - k(0.003), D.waist * 0.56], op: 'cut' }] }));
-    if (has('pouch')) out.push(at(sk.pelvis, { name: 'Pouch', shape: 'group', shapes: [{ name: 'Bag', shape: 'box', size: [k(0.034), k(0.056), k(0.056)], round: k(0.012), at: [F.hips * 0.98 + g, -k(0.008), D.waist * 0.26] }, { name: 'Flap', shape: 'box', size: [k(0.041), k(0.062), k(0.026)], round: k(0.009), at: [F.hips * 0.98 + g, -k(0.008), D.waist * 0.42] }] }));
+    if (has('pouch')) {
+      // On its left hip, against whatever hangs there.
+      const z = D.waist * 0.3, from = apply(sk.pelvis, F.hips * 3.4, -k(0.03), z), to = apply(sk.pelvis, 0, -k(0.03), z), hit = dressedIn(ALL).reach(from, to.map((v, i) => v - from[i]), 0, F.hips * 3.4), out1 = hit ? Math.hypot(...hit.map((v, i) => v - to[i])) : F.hips, x = Math.max(out1, F.hips * 0.98 + g) + k(0.012);
+      out.push(at(sk.pelvis, { name: 'Pouch', shape: 'group', shapes: [{ name: 'Bag', shape: 'box', size: [k(0.036), k(0.056), k(0.056)], round: k(0.012), at: [x, -k(0.03), D.waist * 0.26] }, { name: 'Flap', shape: 'box', size: [k(0.043), k(0.062), k(0.026)], round: k(0.009), at: [x, -k(0.03), D.waist * 0.42] }] }));
+    }
   }
-  if (has('scarf')) out.push(at(sk.base, { name: 'Scarf', shape: 'group', shapes: [{ name: 'Wrap', shape: 'torus', R: D.hh * 0.24, r: D.hh * 0.085, at: [0, -D.hh * 0.03, D.hh * 0.03], turn: [10, 4, 0] }, { name: 'Wrap', shape: 'torus', R: D.hh * 0.22, r: D.hh * 0.08, at: [0, -D.hh * 0.02, D.hh * 0.12], turn: [6, -5, 0], blend: D.hh * 0.02 }] }));
-  if (has('hood')) out.push(at(sk.base, { name: 'Hood, down', shape: 'group', blend: k(0.01), shapes: [{ name: 'Collar', shape: 'torus', R: D.hh * 0.27, r: D.hh * 0.1, at: [0, -D.hh * 0.02, 0], turn: [16, 0, 0] }, { name: 'Fall', shape: 'ellipsoid', size: [D.hh * 0.3, D.hh * 0.16, D.hh * 0.28], at: [0, D.hh * 0.33, -D.hh * 0.12], turn: [-24, 0, 0], blend: D.hh * 0.1 }] }));
+  // What goes round the neck settles on what's worn there: rolls of cloth, each a cord let go round the neck.
+  const beneathIt = () => dressedIn(UPPER);
+  const round = (r, length) => beneathIt().hang([...Array(40)].map((_, i) => { const a = (Math.PI * 2 * i) / 40; return apply(sk.base, Math.cos(a) * D.hh * 0.42, Math.sin(a) * D.hh * 0.42, D.hh * (0.2 + 0.12 * Math.sin(a))); }), r * 0.72, { length: Math.PI * 2 * D.hh * length, steps: 80 });
+  const roll = (name, P, r, more = {}) => ({ name, shape: 'strands', ease: r * 0.3, paths: [[...P, P[0], P[1]].map((p) => [...p, r])], ...more });
+  if (has('neck guard')) {
+    // Rigid: a cone standing on the shoulders, as wide as what's worn there, its rim round the neck.
+    const P = round(t * 1.5, 0.4), n = P.length, c = P.reduce((q, p) => q.map((v, i) => v + p[i] / n), [0, 0, 0]), R = P.reduce((q, p) => q + Math.hypot(p[0] - c[0], p[1] - c[1]) / n, 0), h = D.hh * 0.3, top = Math.max(R * 0.78, D.hh * 0.27 + t);
+    const ys = P.map((p) => p[1]), tilt = Math.atan2(P[ys.indexOf(Math.max(...ys))][2] - P[ys.indexOf(Math.min(...ys))][2], Math.max(...ys) - Math.min(...ys)) * (180 / Math.PI);
+    out.push({ name: 'Neck guard', shape: 'group', at: c, turn: [clamp(tilt * 0.6, 0, 22), 0, 0], shapes: [{ name: 'Guard', shape: 'cone', r1: R * 1.12 + t, r2: top, h, round: t * 0.6, at: [0, 0, h * 0.22] }, { name: 'Rim', shape: 'torus', R: top, r: t * 0.95, at: [0, 0, h * 0.72], blend: t * 0.4 }] });
+  }
+  // One end of it hangs down in front, flat on what's worn.
+  const end = (P, r) => { const f = P.reduce((q, p) => (p[1] < q[1] ? p : q)), x = f[0] + D.hh * 0.13, points = [f]; for (let i = 1; i <= 7; i++) { const p = beneathIt().reach([x + D.hh * 0.012 * i, f[1] - D.hh * 2, f[2] - D.hh * 0.1 * i], [0, 1, 0], r * 0.3, D.hh * 4); if (p) points.push(p); } return points.length > 3 ? [-1, 0, 1].map((q) => ({ name: 'End', shape: 'strands', ease: r * 0.3, blend: r * 0.45, paths: [points.map((p, i) => [p[0] + (i ? q * r * 0.8 : 0), p[1], p[2], r * (i ? 0.62 : 0.9)])] })) : []; };
+  if (has('scarf')) { const r = D.hh * 0.078, P = round(r, 0.38), c = P.reduce((q, p) => q.map((v, i) => v + p[i] / P.length), [0, 0, 0]); out.push({ name: 'Scarf', shape: 'group', shapes: [roll('Wrap', P, r), roll('Wrap', P.map((p, i) => [lerp(p[0], c[0], 0.1), lerp(p[1], c[1], 0.1), p[2] + r * (1.25 + 0.3 * Math.sin(i * 0.157 + 0.8))]), r * 0.95, { blend: r * 0.2 }), ...end(P, r)] }); }
+  if (has('hood')) {
+    const r = D.hh * 0.085, P = round(r, 0.45), b = P.reduce((q, p) => (p[1] > q[1] ? p : q)), s = [D.hh * 0.31, D.hh * 0.17, D.hh * 0.29];
+    const low = [b[0], b[1], b[2] - D.hh * 0.16], p = beneathIt().reach([low[0], low[1] + D.hh * 2, low[2]], [0, -1, 0], s[1] * 0.4, D.hh * 3) || low;
+    out.push({ name: 'Hood, down', shape: 'group', blend: k(0.01), shapes: [roll('Collar', P, r), { name: 'Fall', shape: 'ellipsoid', size: s, at: p, turn: [-14, 0, 0], blend: D.hh * 0.1 }] });
+  }
   if (has('shoulder pads')) for (const a of sk.arms) {
     // A cap over the shoulder and two bands under it down the arm, each tucked beneath the one above.
     const M = flipped(a.upper, a.side), q = [F.R(0.0305), F.R(0.0315), F.R(0.0315)], g = t * (armoured ? 3.2 : 2.6), z = (i) => -k(0.012) - k(0.021) * i;

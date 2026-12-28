@@ -13,9 +13,12 @@ import { indexMesh, meshBounds, meshVolume, readStl, write3mf, writeStl, crc32, 
 import { readModel, splitBodies } from '../public/js/import.js';
 import { cellFor, distanceOf, makeBuild, makeBuildAsync, movedPart, normalizeBuild, piecesOf, placing, simplify, strokeShape, surface } from '../public/js/sculpt.js';
 import { assets, assetOf, checkSettings, fullSettings, libraryGuide } from '../public/js/library/index.js';
-import { ARMS, CLOTHES, HANDS, POSES } from '../public/js/library/body.js';
+import { ARMS, CLOTHES, HANDS, POSES, bodyShapes } from '../public/js/library/body.js';
+import { jewelleryShapes } from '../public/js/library/jewellery.js';
 import { HEADWEAR } from '../public/js/library/headwear.js';
-import { makePart, readyFor, resolveBuild } from '../public/js/sculpt.js';
+import { SHELVES, THINGS, found, pictureOf } from '../public/js/library/shelf.js';
+import { addThing, changePiece, figureHeight, goesWith, piecesIn, placesFor, removePiece } from '../public/js/library/placing.js';
+import { makePart, readyFor, resolveBuild, whole } from '../public/js/sculpt.js';
 import { PRESETS, presetBuild, presetNotes } from '../public/js/presets.js';
 
 let passed = 0, failed = 0;
@@ -25,7 +28,7 @@ function test(name, fn) {
     try { await fn(); passed++; console.log('ok   ' + name); }
     catch (e) { failed++; console.log('FAIL ' + name + ': ' + e.message); }
   };
-  pending.push(run);
+  if (!process.env.JS_ONLY || name.includes(process.env.JS_ONLY)) pending.push(run); // (JS_ONLY=neck: the tests with that in their name)
 }
 
 // A zip whose entries are deflated (as most zip and 3MF writers do), made with the platform's own compressor.
@@ -591,7 +594,7 @@ test('assistant: a request sent while the conversation loads stays in it', () =>
 });
 
 test('builds: the presets fit together at any height, for each process', () => {
-  assert.deepEqual(PRESETS.map((p) => p.key), ['piece', 'kit', 'doll', 'fashion', 'joints']);
+  assert.deepEqual(PRESETS.map((p) => p.key), ['character', 'piece', 'kit', 'doll', 'fashion', 'joints']);
   for (const [key, height, process] of [['piece', 30, 'nylon'], ['kit', 80, 'fdm'], ['kit', 120, 'nylon'], ['kit', 160, 'resin'], ['doll', 90, 'resin'], ['doll', 140, 'nylon'], ['doll', 220, 'fdm']]) {
     const { build, problems } = normalizeBuild(presetBuild(key, { height, process }));
     assert.deepEqual(problems, [], key);
@@ -864,6 +867,66 @@ test('library: an open mouth is hollow, a shut one is not', async () => {
   await readyFor({ parts: [{ shapes: [head] }] });
   const deep = async (expression) => { const { build } = await resolved([{ name: 'H', shapes: [asset('Head', 'people/head', { set: { size: 1, expression } })] }]), f = distanceOf(build.parts[0]); let hit = -9; for (let z = 0.08; z < 0.27; z += 0.005) { let y = -0.7; while (y < 0 && f(0, y, z) > 0) y += 0.004; hit = Math.max(hit, y); } return hit; };
   assert.ok((await deep('surprised')) > (await deep('neutral')) + 0.08);
+});
+test('library: what goes round the neck shows, on bare shoulders and over clothes', async () => {
+  for (const under of [[], ['shirt'], ['robe']]) for (const wear of ['scarf', 'hood', 'neck guard']) {
+    const raw = { format: 1, parts: [{ name: 'Person', shapes: [{ name: 'Body', shape: 'asset', asset: 'people/body', set: { height: 75 } }, { name: 'Head', shape: 'asset', asset: 'people/head', on: 'Body/neck' }] }, ...(under.length ? [{ name: 'Under', shapes: [{ name: 'Under', shape: 'asset', asset: 'people/clothes', of: 'Body', set: { wear: under } }] }] : []), { name: 'It', shapes: [{ name: 'It', shape: 'asset', asset: 'people/clothes', of: 'Body', set: { wear: [wear] } }] }] };
+    const { build } = normalizeBuild(raw); await readyFor(build);
+    const { parts } = resolveBuild(build).build, it = makePart(parts.at(-1), 0.7).positions, rest = parts.slice(0, -1).map((p) => distanceOf(p, 0.4));
+    let seen = 0, all = 0; for (let i = 0; i < it.length; i += 9) { all++; if (rest.every((d) => d(it[i], it[i + 1], it[i + 2]) > 0.05)) seen++; }
+    assert.ok(seen / all > (wear === 'neck guard' ? 0.4 : 0.6), `${wear} over ${under.join() || 'nothing'}: ${Math.round((100 * seen) / all)}% shows`);
+  }
+});
+test('library: what rests on a hand lies on its palm, turned up; a choker is close round the neck', () => {
+  const body = (set) => bodyShapes(fullSettings(assetOf('people/body'), { height: 100, ...set }));
+  for (const side of ['left', 'right']) for (const hand of ['open', 'flat']) {
+    const b = body({ [`${side}_arm`]: 'offer', [`${side}_hand`]: hand }), { m } = b.anchors[`${side} hand`], d = distanceOf({ name: 'Body', shapes: b.shapes.map(whole) }, 0.25);
+    assert.ok(m[10] > 0.9, `${side}: up`);
+    const at = (z) => d(m[3] + m[2] * z, m[7] + m[6] * z, m[11] + m[10] * z);
+    assert.ok(Math.abs(at(0)) < 0.5 && at(6) > 4, `${side} ${hand}: ${at(0)}, ${at(6)}`);
+  }
+  for (const figure of ['feminine', 'masculine']) for (const folk of ['human', 'dwarf', 'ogre']) {
+    const set = fullSettings(assetOf('people/body'), { height: 100, figure, folk }), b = bodyShapes(set), d = distanceOf({ name: 'Body', shapes: b.shapes.map(whole) }, 0.25);
+    for (const [x, y, z] of jewelleryShapes(set, ['choker'], []).find((n) => n.name === 'Choker').paths[1]) assert.ok(Math.abs(d(x, y, z)) < 0.9, `${figure} ${folk}: ${d(x, y, z)}`);
+  }
+});
+test('library: every shelf has things, each with a picture, and nothing on them is a weapon', () => {
+  assert.equal(new Set(THINGS.map((t) => t.id)).size, THINGS.length);
+  for (const s of SHELVES) assert.ok(THINGS.some((t) => t.shelf === s.name), s.name);
+  for (const t of THINGS) {
+    assert.ok(readFileSync(new URL('../public' + pictureOf(t), import.meta.url)).length > 500, t.id);
+    const wrong = []; checkSettings(assetOf(t.asset), t.set, t.name, wrong); assert.deepEqual(wrong, [], t.id);
+    assert.ok(t.name === 'Bow tie' || !/sword|dagger|knife|\bbow\b|arrow|axe|spear|gun|rifle|pistol|mace|crossbow/i.test(t.name), t.name);
+  }
+  assert.ok(found('hat').length > 3 && found('zzz').length === 0);
+});
+test('library: every thing goes into an empty recipe and beside a dressed figure', async () => {
+  const check = async (raw, what) => { const { build, problems } = normalizeBuild(raw); await readyFor(build); const { notes } = resolveBuild(build); assert.deepEqual([...problems, ...notes], [], what); };
+  for (const t of THINGS) for (const from of [{ format: 1, parts: [] }, presetBuild('character')]) {
+    if (t.cuts && !from.parts.length) continue;
+    const before = JSON.stringify(from), made = addThing(from, t);
+    assert.equal(JSON.stringify(from), before, 'the recipe it was given stays as it was');
+    assert.ok(made.name, `${t.id}: ${made.also}`);
+    assert.ok(piecesIn(made.build).some((q) => q.name === made.name), t.id);
+    await check(made.build, t.id);
+    const people = piecesIn(made.build).filter((q) => q.asset === 'people/body');
+    for (const b of people) assert.ok(piecesIn(made.build).some((q) => q.asset === 'people/clothes' && q.of === b.name), `${t.id}: whoever comes with it is dressed`);
+  }
+});
+test('library: a piece is changed and taken out, with what is on it', () => {
+  const thing = (name) => THINGS.find((t) => t.name === name), start = presetBuild('character', { height: 60 });
+  assert.equal(figureHeight(start), 60);
+  const held = addThing(start, thing('Gnarled staff')), body = () => piecesIn(held.build).find((q) => q.name === 'Body').set;
+  assert.equal(body().right_hand, 'grip');
+  assert.equal(placesFor(start, thing('Gnarled staff'))[0].value, 'Body/right hand');
+  assert.equal(placesFor(held.build, thing('Gnarled staff'))[0].value, 'Body/left hand', 'the other hand, when that one is full');
+  assert.equal(piecesIn(addThing(held.build, thing('Lantern')).build).find((q) => q.name === 'Body').set.left_hand, 'grip');
+  const walks = changePiece(held.build, 'Body', { set: { pose: 'walk' } });
+  assert.equal(piecesIn(walks).find((q) => q.name === 'Body').set.pose, 'walk');
+  assert.equal(body().pose, 'relaxed');
+  assert.ok(goesWith(held.build, 'Body').length >= 6);
+  assert.deepEqual(piecesIn(removePiece(held.build, 'Body')), []);
+  assert.equal(piecesIn(removePiece(held.build, 'Shirt')).length, piecesIn(held.build).length - 1);
 });
 test('library: no weapon is a piece of its own', () => {
   // (not the head's: a mouth may be a cupid's bow)

@@ -85,7 +85,8 @@ export function jewelleryShapes(set, wear, worn, { kind = 'gem', big = 1 } = {})
     const torc = has('torc'), r = max(least * 0.55, torc ? k(0.0105) : k(0.006)), n = 41, m = sk.base, gap = torc ? 0.26 : 0, w = (i) => -PI / 2 + gap + ((TURN - 2 * gap) * i) / (n - 1);
     const ringAt = (R, z, lean) => [...Array(n)].map((_, i) => apply(m, cos(w(i)) * R, sin(w(i)) * R * 1.02 - D.hh * 0.03, z + lean * sin(w(i)))); let P;
     if (torc) { let z = -D.hh * 0.05; do { P = ringAt(D.hh * 0.41, z, D.hh * 0.11); z += D.hh * 0.015; } while (z < D.hh * 0.4 && P.filter((p) => on().d(p) < r * 0.35).length > n * 0.12); }
-    else P = ringAt(D.hh * 0.6, D.hh * 0.235, D.hh * 0.045).map((p) => { const c = apply(m, 0, -D.hh * 0.03, D.hh * 0.235), way = [c[0] - p[0], c[1] - p[1], 0]; return neck().reach(p, way, r * 0.45, D.hh * 0.6) || p.map((v, j) => lerp(c[j], v, 0.5)); });
+    // (in the neck's own frame, high enough that the shoulders aren't in the way)
+    else P = [...Array(n)].map((_, i) => { const z = D.hh * (-0.045 + 0.035 * sin(w(i))), c = apply(sk.neck, 0, 0, z), p = apply(sk.neck, cos(w(i)) * D.hh * 0.42, sin(w(i)) * D.hh * 0.42, z); return neck().reach(p, c.map((v, j) => v - p[j]), r * 0.45, D.hh * 0.42) || p.map((v, j) => lerp(c[j], v, 0.48)); });
     if (torc) out.push({ name: 'Torc', shape: 'strands', ease: r * 0.2, paths: [[...Array(3 * n - 2)].map((_, i) => { const a = Math.floor(i / 3), u = (i % 3) / 3, p = P[a], q = P[min(n - 1, a + 1)]; return [...p.map((v, j) => lerp(v, q[j], u)), r * (1 + 0.13 * sin(i * 1.9))]; })] }, ...[P[0], P[n - 1]].map((p) => ({ name: 'Torc end', shape: 'sphere', r: r * 1.7, at: p })));
     else out.push({ name: 'Choker', shape: 'strands', ease: r * 0.4, paths: [-0.8, 0, 0.8].map((q) => P.map((p) => [p[0], p[1], p[2] + q * r, r])) }, { name: 'Choker stone', shape: 'ellipsoid', size: [r * 1.9, r * 1.5, r * 2.2], at: P[0].map((v, j) => v + neck().out(P[0])[j] * r * 0.8) });
   }

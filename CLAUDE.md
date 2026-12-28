@@ -83,7 +83,7 @@ build/ by `composer build`), plain ES modules in public/js (no build step, no pa
   process (`FITS`: nylon, resin, fdm; `PROCESSES` names them and sets the order's material: the person orders from print
   services and can't test-print), absolute; bodies start clear of the housing above; pairs kept apart at the middle). Tests make every preset
   at several heights and printers and expect no notes.
-- **Library** (`public/js/library/`): packs of ready-made pieces a recipe uses by name; read docs/LIBRARY.md first. Each
+- **Library** (`public/js/library/`, and its tab `library-panel.js`): packs of ready-made pieces a recipe uses by name; read docs/LIBRARY.md first. A new piece also needs a line in `shelf.js` and a picture (`bin/library-pictures.mjs`). Each
   build chat sends `libraryGuide()`, so an asset's `about` texts are the assistant's manual.
 - **Weapons**: `Assistant::WEAPONS` goes into every system prompt (cases, builds, models). Keep it whole: no weapons,
   parts, accessories or replicas; figures and model vehicles only with weapons moulded on, simplified, non-working and
@@ -121,7 +121,7 @@ build/ by `composer build`), plain ES modules in public/js (no build step, no pa
   xe-agent thinks adaptively and thinking counts against max_tokens: keep `Assistant::ROOM` generous (a small cap
   gives empty answers). Empty or failed answers are `error` + `retry` (left out of later turns); mode `again` drops
   them (`Chats::DropFailed`) and asks the last message again.
-- Tests (keep green): `php tests/run.php` and `node tests/js.all.mjs` (js.test.mjs in four shards). Browser: the README's php -S line + Playwright
+- Tests (keep green): `php tests/run.php` and `node tests/js.all.mjs` (js.test.mjs in four shards; `JS_ONLY=neck node tests/js.test.mjs` runs those with that in their name). Browser: the README's php -S line + Playwright
   with `--use-gl=swiftshader --enable-unsafe-swiftshader`.
 - **Releases**: a pushed `v<version>` tag (xe-deploy) → `.github/workflows/release.yml` → `bin/release.sh` (both the copies all the apps
   share: change them in xe-deploy) → bundled, fetched and system files, packed and signed (secret `PHPXE_SIGNING_KEY`; none = the

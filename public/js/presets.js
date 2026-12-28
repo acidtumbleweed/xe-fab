@@ -8,6 +8,7 @@
 import { DOLL_HEIGHT, fashionDoll } from './fashion-doll.js';
 
 export const PRESETS = [
+  { key: 'character', name: 'Character', note: 'A dressed figure from the library, to change piece by piece: hair, clothes, pose, things to hold.', height: [28, 300, 75] },
   { key: 'piece', name: 'Game piece', note: 'One piece on a round base: a pawn to reshape.', height: [20, 120, 30] },
   { key: 'kit', name: 'Model kit', note: 'An original robot in 13 parts on ball joints.', height: [80, 300, 120] },
   { key: 'doll', name: 'Posable doll', note: 'A doll in 13 parts on ball joints, like an artist\'s mannequin.', height: [90, 300, 140] },
@@ -53,6 +54,7 @@ export function presetBuild(key, options = {}) {
   const set = settings(key, options);
   if (!set) return null;
   if (key === 'piece') return piece(set.h);
+  if (key === 'character') return character(set.h);
   if (key === 'joints') return jointTest(set.h, set.fit);
   if (key === 'fashion') return fashionDoll(set.h, set.fit);
   return figure(key, set.h, set.fit);
@@ -62,6 +64,7 @@ export function presetBuild(key, options = {}) {
 export function presetNotes(key, options = {}) {
   const set = settings(key, options);
   if (!set || key === 'piece') return '';
+  if (key === 'character') return `A figure from the library, ${set.h} mm tall, made in ${PROCESSES[set.process].name}. It prints as one piece${set.h < 60 && set.process !== 'resin' ? '; at this size, resin keeps its face and folds best' : ''}.`;
   const how = PROCESSES[set.process].name, g = set.fit.gap;
   if (key === 'joints') {
     const gaps = testGaps(g).map((v) => `${Math.round(v * 100)} = ${v.toFixed(2)} mm`).join(', ');
@@ -79,6 +82,16 @@ export function presetNotes(key, options = {}) {
   }
   return `Made for ${how}, ${set.h} mm tall. Ball joints with a gap of ${g.toFixed(2)} mm round each ball${g === FITS[set.process].gap ? ' (the usual for it)' : ''}. ` +
     'Order each part as it is; the balls snap into the sockets (warm nylon or tough resin first if one is tight).';
+}
+
+// Someone to begin with: everything on them is a library piece of its own.
+function character(h) {
+  const piece = (name, asset, more) => ({ name, shape: 'asset', asset, ...more }), worn = (name, color, wear) => ({ name, color, shapes: [piece(name, 'people/clothes', { of: 'Body', set: { wear } })] });
+  return { format: 1, detail: 'normal', parts: [
+    { name: 'Person', color: '#d9ad90', shapes: [piece('Body', 'people/body', { set: { height: h, figure: 'feminine', pose: 'relaxed' } }), piece('Head', 'people/head', { on: 'Body/neck', set: { figure: 'feminine' } })] },
+    { name: 'Hair', color: '#4a2f1c', shapes: [piece('Hair', 'people/hair', { of: 'Head', set: { style: 'shoulder' } })] },
+    worn('Shirt', '#ece6d8', ['shirt']), worn('Trousers', '#4e4a45', ['trousers']), worn('Boots', '#5b3b22', ['boots']),
+  ] };
 }
 
 const testGaps = (g) => [-0.1, -0.05, 0, 0.05, 0.1].map((d) => Math.max(0.05, Math.round((g + d) * 100) / 100));
