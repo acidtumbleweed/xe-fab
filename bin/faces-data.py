@@ -81,7 +81,37 @@ def add(name, d):
 
 base = baked(points); base[:, 1] -= down
 head = {'license': 'CC0 1.0: MakeHuman base mesh and targets (makehumancommunity.org)', 'body': body, 'points': len(base), 'quads': len(faces), 'at': at}
-head['base'] = put(base.astype('<f4')); head['faces'] = put(np.array(faces).astype('<u2'))
+# The linings (of the mouth, the nostrils, behind the eyes): points that look at another part of the surface close by.
+tris = np.array([t for f in faces for t in ((f[0], f[1], f[2]), (f[0], f[2], f[3]))])
+near = [set() for _ in range(body)]
+for f in faces:
+    for a, b in zip(f, f[1:] + f[:1]): near[a].add(b); near[b].add(a)
+teeth = points[sorted(groups['helper-upper-teeth'] | groups['helper-lower-teeth'])].mean(0)
+close = [i for i in range(len(ids)) if np.abs(base[i] - teeth).max() < 0.8]
+def seeing(P, far): # (Möller and Trumbore)
+    A, B, C = (P[tris[:, i]] for i in range(3)); N = np.zeros((body, 3)); fn = np.cross(B - A, C - A); out = set()
+    for i in range(3): np.add.at(N, tris[:, i], fn)
+    N /= np.linalg.norm(N, axis=1, keepdims=True) + 1e-12; e1, e2 = B - A, C - A
+    for i in close:
+        o, d = P[i] + N[i] * 1e-3, N[i]; h = np.cross(d, e2); a = (e1 * h).sum(1); ok = np.abs(a) > 1e-12; f = np.where(ok, 1 / np.where(ok, a, 1), 0)
+        q = o - A; u = f * (q * h).sum(1); g = np.cross(q, e1); v = f * (g @ d); t = f * (e2 * g).sum(1)
+        if (ok & (u >= 0) & (v >= 0) & (u + v <= 1) & (t > 1e-3) & (t < far)).any(): out.add(i)
+    return out
+opened = base + 0.6 * baked(target('expression/units/caucasian/mouth-open'))
+def together(some, start):
+    out, todo = {start}, [start]
+    while todo:
+        for n in near[todo.pop()]:
+            if n in some and n not in out: out.add(n); todo.append(n)
+    return out
+seen_ = seeing(base, 0.7) | seeing(opened, 1.3); lining = together(seen_, min(seen_, key=lambda i: np.linalg.norm(base[i] - teeth)))
+lining |= set(range(body)) - lining - together(set(range(body)) - lining, at['chin']) # and what it closes off
+depth = np.zeros(body, 'u1'); ring_ = {i for i in lining if near[i] - lining}; left, d_ = set(lining), 1
+while ring_: # how many points in from the lips
+    for i in ring_: depth[i] = d_
+    left -= ring_; ring_ = {i for i in left if any(depth[n] == d_ for n in near[i])}; d_ += 1
+print('the mouth\'s lining:', len(lining), 'points,', d_ - 1, 'deep; x to', np.abs(base[sorted(lining), 0]).max().round(2))
+head['base'] = put(base.astype('<f4')); head['faces'] = put(np.array(faces).astype('<u2')); head['lining'] = put(depth)
 for sex in ('female', 'male'):
     for age in ('child', 'young', 'old'):
         for origin in ('african', 'asian', 'caucasian'): add(f'{origin}-{sex}-{age}', target(f'macrodetails/{origin}-{sex}-{age}'))

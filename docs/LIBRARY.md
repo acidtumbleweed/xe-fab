@@ -15,7 +15,8 @@ photorealistic in form.
 - **Hardware pack** (`hardware.js`): bolts, nuts, washers, holes, wood screws, standoffs, gears, knobs, bearings, magnet
   holes, springs, eyelets, brackets, hooks.
 - **People pack** (`body.js`, `people.js`): bodies by height, figure, build, age and style; 18 poses; arm and hand poses;
-  hands; feet; 20 kinds of clothes. The user likes these bodies: they stay.
+  hands; feet; 20 kinds of clothes, each the body's own shapes grown outward (`layer`), in a fixed
+  order (shirt, trousers, tunic or vest, boots, belt), so colours can be parts of their own. The user likes these bodies: they stay.
 - **Detailed surfaces** (`surface.js`): the distance to a triangle mesh (heads) and to many tapering strands (hair).
 - **Realistic heads** (`face.js`, `public/data/faces.bin`, made by `bin/faces-data.py`): `people/head` with age, figure,
   origin, weight, and mixable face, eyes, nose, mouth, ears (human to long elf and goblin), jaw, cheeks, eyebrows and
@@ -32,11 +33,11 @@ photorealistic in form.
 
 ## Next
 
-1. Clothes as a true layer grown from the body's own shapes: the undersuit showed through the tunic.
-2. A finer grid for a part with a head in it: the face breaks up on a coarse one.
-3. Skin tones by name; long hair opens at the sides of the back.
-4. Fix: a lump where the trousers' legs meet, a shelf across the upper chest, fingers leaving crumbs at small sizes, the
-   muscular chest too round, the cloak's hang.
+1. Skin tones by name; long hair opens at the sides of the back; hairlines a little toothed.
+2. The body: shoulders and arms look puffy in clothes, belts stand out at the top edge, the cloak's hang, the muscular
+   chest too round, boots too rounded, a buckle that hardly shows. More folds in cloth.
+3. A head makes its part slow (about 20 to 40 s for a 120 mm figure at normal detail).
+4. Print checks at the sizes people order (28 to 32 mm, 75 mm, 150 mm): nothing thinner than a service takes.
 5. Give the assistant the library (`libraryGuide()` in its context, `src/Assistant.php`), then try an elf for a tabletop game.
 6. A Library browser in the app: packs, pictures, settings, Add.
 7. Tests for the library; README and CLAUDE.md.

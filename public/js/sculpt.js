@@ -222,7 +222,7 @@ function scaled(n, s) {
   if (s === 1) return n;
   const o = { ...n }, V = (v) => v.map((c) => c * s);
   for (const k of ['at', 'size', 'from', 'to']) if (Array.isArray(o[k])) o[k] = V(o[k]);
-  for (const k of ['r', 'r1', 'r2', 'R', 'h', 'round', 'blend', 'pitch', 'depth', 'stroke']) if (typeof o[k] === 'number') o[k] *= s;
+  for (const k of ['r', 'r1', 'r2', 'R', 'h', 'round', 'blend', 'pitch', 'depth', 'stroke', 'grow']) if (typeof o[k] === 'number') o[k] *= s;
   if (n.shape === 'text' || n.shape === 'face') o.size = n.size * s;
   for (const k of ['points', 'profile', 'outline']) if (o[k]) o[k] = o[k].map(V);
   if (o.sections) o.sections = o.sections.map((q) => ({ at: V(q.at), size: V(q.size) }));
@@ -322,9 +322,10 @@ function compile(n, parent) {
     let copy, lb;
     if (n.shape === 'group') {
       const list = n.shapes.map((ch) => compile(ch, m));
-      copy = { list };
+      const g = n.grow || 0; // the whole group that much fatter: a layer over it
+      copy = { list, grow: g };
       lb = null;
-      for (const ch of list) if (ch.op === 'add') grow(out.box, ch.box);
+      for (const ch of list) if (ch.op === 'add') grow(out.box, [ch.box[0].map((v) => v - g), ch.box[1].map((v) => v + g)]);
     } else {
       const [f, local] = primitive(n);
       copy = { inv: invert(m), f };
@@ -581,7 +582,7 @@ function nodeD(n, x, y, z, far, need = Infinity) {
   let d = Infinity;
   for (const c of n.copies) {
     if (c.f) { const m = c.inv; d = Math.min(d, c.f(m[0] * x + m[1] * y + m[2] * z + m[3], m[4] * x + m[5] * y + m[6] * z + m[7], m[8] * x + m[9] * y + m[10] * z + m[11], need)); }
-    else d = Math.min(d, fold(c.list, x, y, z, far));
+    else d = Math.min(d, fold(c.list, x, y, z, far + c.grow) - c.grow);
   }
   return d;
 }
@@ -602,9 +603,12 @@ export function cellFor(build, detail = build.detail) {
   const longest = Math.max(1, ...boxes.map(side), boxes.length > 1 ? Math.cbrt(bulk) : 0);
   return Math.min(2, Math.max(least(detail), longest / (DETAIL[detail] || DETAIL.normal)));
 }
+const faceIn = (list) => list.reduce((m, n) => { const v = n.shape === 'face' ? n.size : n.shapes ? faceIn(n.shapes) : 0; return v && (!m || v < m) ? v : m; }, 0);
 // A part's own cell: the build's, or finer when it asks (its longest side over its own detail's cells; coarser grids
 // than normal, the first look's, keep the same share).
 export function cellOf(part, cell, detail) {
+  const face = faceIn(part.shapes); // a head keeps enough of a grid for its face, whatever it's on
+  if (face) cell = Math.min(cell, Math.max(least(detail), face / ({ preview: 26, draft: 42, normal: 68, fine: 100 }[detail] || 68)));
   if (!part.detail) return cell;
   const b = boxOf(part.shapes.map((n) => compile(n, I))), longest = Math.max(1, b[1][0] - b[0][0], b[1][1] - b[0][1], b[1][2] - b[0][2]);
   const own = longest / DETAIL[part.detail] * Math.max(1, DETAIL.normal / (DETAIL[detail] || DETAIL.normal));
@@ -629,17 +633,17 @@ function nearby(list, cell) {
       last = blocks.get(key);
       if (!last) {
         const cx = (i + 0.5) * size, cy = (j + 0.5) * size, cz = (k + 0.5) * size, most = corner + reach + K;
-        const short = (all) => all.flatMap((n) => {
+        const short = (all, most) => all.flatMap((n) => {
           if (n.op === 'intersect') return [n];
           if (boxDist(n.box, cx, cy, cz) >= most + n.k) return [];
           // Its copies one by one, and what's inside a group by the same rule.
           const copies = n.copies.flatMap((c) => {
-            const d = c.f ? c.f(...apply(c.inv, cx, cy, cz), Infinity) : fold(c.list, cx, cy, cz, Infinity);
-            return d < most + n.k ? [c.f ? c : { list: short(c.list) }] : [];
+            const d = c.f ? c.f(...apply(c.inv, cx, cy, cz), Infinity) : fold(c.list, cx, cy, cz, Infinity) - c.grow;
+            return d < most + n.k ? [c.f ? c : { list: short(c.list, most + c.grow), grow: c.grow }] : [];
           });
           return copies.length ? [{ ...n, copies }] : [];
         });
-        last = short(list);
+        last = short(list, most);
         blocks.set(key, last);
       }
       lastKey = key;

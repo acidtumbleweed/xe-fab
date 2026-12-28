@@ -21,7 +21,7 @@ export function loadFaces() {
 function read(buf) {
   const n = new DataView(buf).getUint32(0, true), head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, n))), o = 4 + n, targets = new Map();
   for (const t of head.targets) targets.set(t.name, { scale: t.scale, ids: t.ids === undefined ? null : new Uint16Array(buf, o + t.ids, t.n), d: new Int16Array(buf, o + t.at, t.n * 3) });
-  const d = { ...head, targets, base: new Float32Array(buf, o + head.base, head.points * 3), faces: new Uint16Array(buf, o + head.faces, head.quads * 4) };
+  const d = { ...head, targets, base: new Float32Array(buf, o + head.base, head.points * 3), faces: new Uint16Array(buf, o + head.faces, head.quads * 4), lining: new Uint8Array(buf, o + head.lining, head.body) };
   d.topo = topology(d.faces, head.body); d.finer = null;
   const near = [...Array(head.body)].map(() => []);
   for (let i = 0; i < d.topo.ends.length; i += 2) { near[d.topo.ends[i]].push(d.topo.ends[i + 1]); near[d.topo.ends[i + 1]].push(d.topo.ends[i]); }
@@ -30,6 +30,9 @@ function read(buf) {
   const ear = targets.get('ear-wing-incr'); d.ear = new Float32Array(head.points); let most = 0;
   ear.ids.forEach((v, i) => { d.ear[v] = Math.hypot(ear.d[i * 3], ear.d[i * 3 + 1], ear.d[i * 3 + 2]); most = max(most, d.ear[v]); });
   for (let i = 0; i < d.ear.length; i++) d.ear[i] = d.ear[i] / most;
+  // The corners of the mouth: what raising them moves most, on each side.
+  const lift = targets.get('mouth-angles-up'), far = [0, 0]; d.corners = [0, 0];
+  lift.ids.forEach((v, i) => { const s = d.base[v * 3] > 0 ? 0 : 1, m = Math.hypot(lift.d[i * 3], lift.d[i * 3 + 1], lift.d[i * 3 + 2]); if (v < head.body && abs(d.base[v * 3]) > 0.05 && m > far[s]) { far[s] = m; d.corners[s] = v; } });
   return d;
 }
 
@@ -137,17 +140,25 @@ export function headOf(set) {
     const low = P[data.at.chin * 3 + 1], k = 1 / (top - low), mid = P[data.at.neck * 3 + 2];
     for (let i = 0; i < P.length; i += 3) { const y = P[i + 1]; P[i] *= k; P[i + 1] = -(P[i + 2] - mid) * k; P[i + 2] = (y - low) * k; }
     if (bold) relief(P, bold);
+    drawnIn(P);
     if (tip.up || tip.back || tip.out) drawnOut(P, tip);
     const at = (n) => { const i = data.at[n] * 3; return [P[i], P[i + 1], P[i + 2]]; };
     const eyes = ['left eye', 'right eye'].map((n) => { const c = at(n), f = at(n + ' front'); return { c, r: Math.hypot(f[0] - c[0], f[1] - c[1], f[2] - c[2]) }; });
-    return { P, eyes };
+    const corners = data.corners.map((v) => [P[v * 3], P[v * 3 + 1], P[v * 3 + 2]]), shut = ['x-mouth-open', 'x-mouth-part-later', 'x-mouth-parling', 'x-mouth-upward-retraction'].every((n) => !(sum[n] > 0.02));
+    return { P, eyes, corners, shut };
   });
 }
 // Forms a little deeper than they are: away from a smoothed copy.
 function relief(P, bold) {
   const n = data.body, { near } = data; let a = Float32Array.from(P.subarray(0, n * 3)), b = new Float32Array(n * 3);
   for (let t = 0; t < 14; t++) { for (let v = 0; v < n; v++) for (let c = 0; c < 3; c++) { let s = 0; for (const q of near[v]) s += a[q * 3 + c]; b[v * 3 + c] = s / near[v].length; } [a, b] = [b, a]; }
-  for (let i = 0; i < n * 3; i++) P[i] += clamp((P[i] - a[i]) * 0.55 * bold * (1 - data.ear[(i / 3) | 0]), -0.03, 0.03);
+  for (let i = 0; i < n * 3; i++) P[i] += clamp((P[i] - a[i]) * 0.55 * bold * (1 - data.ear[(i / 3) | 0]) * (data.lining[(i / 3) | 0] ? 0 : 1), -0.03, 0.03);
+}
+// The mouth's lining drawn in toward its middle, more the deeper it is: clear of the cheeks and chin, so they stay solid.
+function drawnIn(P) {
+  const c = [0, 0, 0]; let n = 0;
+  for (let v = 0; v < data.body; v++) if (data.lining[v] > 2) { for (let a = 0; a < 3; a++) c[a] += P[v * 3 + a]; n++; }
+  if (n) for (let v = 0; v < data.body; v++) { const d = data.lining[v]; if (d > 1) { const k = 0.6 * min(1, (d - 1) / 3); for (let a = 0; a < 3; a++) P[v * 3 + a] += (c[a] / n - P[v * 3 + a]) * k; } }
 }
 // The ears' upper ends drawn out to a point.
 function drawnOut(P, tip) {
@@ -166,12 +177,16 @@ function drawnOut(P, tip) {
 
 function surfaceOf(set, fine) {
   return remember((fine ? 'f' : 's') + JSON.stringify(set), () => {
-    const { P, eyes } = headOf(set); let Q = subdivide(data.topo, P.subarray(0, data.body * 3)), F = data.topo.faces;
+    const { P, eyes, corners, shut } = headOf(set); let Q = subdivide(data.topo, P.subarray(0, data.body * 3)), F = data.topo.faces;
     if (fine) { data.finer ||= topology(F, Q.length / 3); Q = subdivide(data.finer, Q); F = data.finer.faces; }
     const head = solid(Q, triangles(F)), ring = set.irises ? 1 : 0;
+    // Behind shut lips it's solid: the hollow there would only be a crease that prints badly.
+    const fill = [];
+    if (shut) { const N = 8; let last = null; for (let i = 0; i <= N; i++) { const u = i / N, x = lerp(corners[1][0], corners[0][0], u) * 0.96, z = lerp(corners[1][2], corners[0][2], u); let y = -1.2; for (let k = 0; k < 60; k++) { const d = head.f(x, y, z, Infinity); if (d < 0.001) break; y += max(0.001, d * 0.9); } const now = [x, y + 0.036, z, 0.026 - 0.008 * abs(2 * u - 1)]; if (last) fill.push([last, now]); last = now; } }
+    const filled = (x, y, z, d) => { for (const [a, b] of fill) { const ex = b[0] - a[0], ey = b[1] - a[1], ez = b[2] - a[2], px = x - a[0], py = y - a[1], pz = z - a[2], t = clamp((px * ex + py * ey + pz * ez) / (ex * ex + ey * ey + ez * ez), 0, 1); d = min(d, sqrt((px - t * ex) ** 2 + (py - t * ey) ** 2 + (pz - t * ez) ** 2) - lerp(a[3], b[3], t)); } return d; };
     // The eyeballs, their irises carved: a groove round each, and the pupil sunk.
     const f = (x, y, z, need) => {
-      let d = head.f(x, y, z, need);
+      let d = head.f(x, y, z, need); if (fill.length) d = filled(x, y, z, d);
       for (const { c, r } of eyes) {
         const X = x - c[0], Y = y - c[1], Z = z - c[2], l = sqrt(X * X + Y * Y + Z * Z);
         if (l - r >= d) continue;
