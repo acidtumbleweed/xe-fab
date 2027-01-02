@@ -4,14 +4,14 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "f9e82bf4422b98b1efe6c08daa896826",
+    "content-hash": "e80ab3b74e66b4aa291676fbe9b8f457",
     "packages": [
         {
             "name": "acidtumbleweed/phpxe",
             "version": "dev-main",
             "source": {
                 "type": "git",
-                "url": "git@github.com:acidtumbleweed/phpxe.git",
+                "url": "https://github.com/acidtumbleweed/phpxe.git",
                 "reference": "8efff3b3cc1feeb6e27af272ba14a305ac39251c"
             },
             "dist": {
