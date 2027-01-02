@@ -1,7 +1,7 @@
 {
     "id": "com.acidtumbleweed.xefab",
     "name": "xe-fab",
-    "version": "0.1.1",
+    "version": "0.1.2",
     "description": "Parts to have made: design cases for Arduino, ESP32 and Raspberry Pi projects, open STL models, see them in 3D, export STL or 3MF for a print service, and keep track of orders.",
     "docroot": "public",
     "entry": "public/index.php",
