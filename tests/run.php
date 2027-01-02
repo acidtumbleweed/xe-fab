@@ -13,6 +13,19 @@ putenv('XEFAB_DATA=' . $data);
 $passed = 0;
 $failed = 0;
 
+/** Removes a folder and everything in it (no shell: Windows has no rm). */
+function rm_tree(string $dir): void
+{
+    if (!is_dir($dir) || is_link($dir))
+    {
+        @unlink($dir);
+        return;
+    }
+    foreach (array_diff(scandir($dir) ?: [], ['.', '..']) as $f)
+        rm_tree("$dir/$f");
+    @rmdir($dir);
+}
+
 function test(string $name, callable $fn): void
 {
     global $passed, $failed;
@@ -274,6 +287,6 @@ test('a build keeps its recipe as its design; the assistant reads and writes it'
         same(true, str_contains((new ReflectionMethod(XeFab\Assistant::class, 'System'))->invoke(null, $kind), 'Weapons:'), $kind);
 });
 
-exec('rm -rf ' . escapeshellarg($data));
+rm_tree($data);
 echo "\n$passed passed, $failed failed\n";
 exit($failed ? 1 : 0);

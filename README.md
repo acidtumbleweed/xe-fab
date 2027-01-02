@@ -115,6 +115,13 @@ Exported parts are closed, single-body meshes with consistent winding (checked f
 and with trimesh while building it). The boards' sizes come from the makers' drawings: **measure your own board before
 you order**, and print one first if the fit matters.
 
+## On Windows
+
+xe-fab runs on Windows 10 and 11 (x86_64). Install phpxe-desktop with its `install.ps1`, then get xe-fab from xe-market,
+or download `xe-fab-windows-x86_64.exe` from the releases page and run it. Its files are kept under
+`%LOCALAPPDATA%` and `%APPDATA%` in a folder named after the app's id. The assistant needs xe-agent, which runs on Windows too. Security software that blocks
+it: phpxe-desktop's docs/WINDOWS.md has the fixes.
+
 ## Boards
 
 Arduino Uno R3, Arduino Nano, ESP32 DevKitC V4, ESP32-S3 DevKitC-1, NodeMCU ESP8266 (v2), Raspberry Pi Pico, Pi Zero 2 W,

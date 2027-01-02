@@ -124,3 +124,4 @@ build/ by `composer build`), plain ES modules in public/js (no build step, no pa
 - **Releases**: a pushed `v<version>` tag (xe-deploy) → `.github/workflows/release.yml` → `bin/release.sh` (both the copies all the apps
   share: change them in xe-deploy) → bundled, fetched and system files, packed and signed (secret `PHPXE_SIGNING_KEY`; none = the
   release fails). xe-market shows an app only when its `market/apps.json` lists it.
+- **Windows**: nothing in src/ is Linux-only. Tests remove their folder with `rm_tree()` (no shell). Composer scripts start with `@php` (no `php` on the PATH there).

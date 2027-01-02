@@ -16,8 +16,8 @@
         "psr-4": { "XeFab\\": "src/" }
     },
     "scripts": {
-        "build": "phpxe build pages build --config=phpxe.json --format=php",
-        "test": ["@build", "php tests/run.php", "node tests/js.all.mjs"]
+        "build": "@php vendor/bin/phpxe build pages build --config=phpxe.json --format=php",
+        "test": ["@build", "@php tests/run.php", "node tests/js.all.mjs"]
     },
     "minimum-stability": "dev",
     "prefer-stable": true
